@@ -117,12 +117,12 @@ async function loadAll(){
   const since=addDays(dayAbj(),-180);
   const q=await Promise.all([
     sb.rpc('my_role'),sb.rpc('team_members'),
-    sb.from('artists').select('id,name,grp,page_fr,aliases,liaison,instagram,website').eq('active',true).order('name'),
+    sb.from('artists').select('id,name,grp,page_fr,aliases,liaison,instagram,website,cv_url,cv_maj').eq('active',true).order('name'),
     sb.from('items').select('id,d,artist_ids,artist_names,kind,title,venue,city,country,start_date,end_date,dates_text,summary,action,source,url,links,score,confidence,on_site,site_match_url,comparison_state,compared_at,fiche_fr,fiche_en,status,comment,decided_by,decided_at,version,note_id,created_at,image_url,apercu').gte('d',since).order('d',{ascending:false}).limit(3000),
     sb.from('digests').select('d,data,created_at').order('d',{ascending:false}).limit(1),
     sb.from('notes').select('*').order('created_at',{ascending:false}).limit(200),
     sb.from('rules').select('*').order('created_at'),
-    sb.from('site_events').select('title,artists,url,date_text,seen_at').limit(2000),
+    sb.from('site_events').select('id,title,artists,url,date_text,section,seen_at').limit(2000),
     sb.from('requests').select('*').order('asked_at',{ascending:false}).limit(500)
   ]);
   const bad=q.find(r=>r.error);
@@ -213,7 +213,7 @@ function confHtml(i){
   return `<span class="conf uncertain">${icon('question')}À vérifier</span>`;
 }
 function compareHtml(i){
-  const scope=`relevé des Actualités${i.compared_at?' du '+frShort(i.compared_at):''}`;
+  const scope=`relevé des Actualités et de la Presse${i.compared_at?' du '+frShort(i.compared_at):''}`;
   if(i.comparison_state==='nouveau')return `<span class="compare">${icon('more')}Non trouvé sur le site · ${esc(scope)}</span>`;
   if(i.comparison_state==='complément')return `<span class="compare">${icon('more')}Complément d’une actualité en ligne${safeUrl(i.site_match_url)?` · <a href="${esc(i.site_match_url)}" target="_blank" rel="noopener">voir</a>`:''}</span>`;
   if(i.comparison_state==='déjà en ligne')return `<span class="compare">${icon('check')}Déjà sur le site</span>`;
@@ -360,7 +360,7 @@ async function decide(id,status,reason=null,assign=null){
   Object.assign(it,{status:r.data.status,version:r.data.version,decided_by:r.data.decided_by,decided_at:r.data.decided_at,comment:r.data.comment});
   if(status==='fix'&&assign)await reloadRequests();
   const verb={ok:'Validée',fix:'Mise à corriger',no:'Écartée',todo:'Remise à traiter'}[status];
-  const ficheNote=status==='ok'&&it.kind!=='marche'&&!it.fiche_fr&&!it.fiche_en?' · fiche FR/EN préparée par Claude au prochain passage (vue Fiches site)':'';
+  const ficheNote=status==='ok'&&it.kind!=='marche'&&!it.fiche_fr&&!it.fiche_en?' · fiche FR/EN et ligne de CV préparées par Claude au prochain passage (vue Fiches site)':'';
   showUndo(`${verb} : ${(it.artist_names||[]).join(', ')}${ficheNote}`,{decision:r.data.decision_id});
   const next=tabList(tab).filter(matches)[0];openId=next?next.id:null;render();
   const h=next&&document.getElementById('t-'+next.id);if(h)h.focus();else $('#content').focus();
@@ -451,11 +451,11 @@ function openCollect(){
   const d=digest&&digest.data||{};const s=d.stats||{};
   dlg(`<h2 id="dlgTitle">Collecte du ${esc(frDate(digest&&digest.d))}</h2>${d.headline?`<p>${esc(d.headline)}</p>`:''}${(d.points||[]).length?`<ul>${d.points.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:''}
   <p class="muted">${['nouveaux','deja_sur_site','artistes_avec_actu','sources_ok','sources_ko'].filter(k=>s[k]!=null).map(k=>({nouveaux:'nouveaux',deja_sur_site:'déjà sur le site',artistes_avec_actu:'artistes concernés',sources_ok:'sources lues',sources_ko:'sources en échec'})[k]+' : '+s[k]).join(' · ')}</p>${d.sources_note?`<small>${esc(d.sources_note)}</small>`:''}
-  <small>Comparaison au site : rubrique Actualités (${siteEv.length} actualités relevées). Expositions, foires et CV ne sont pas encore comparés.</small>`);
+  <small>Comparaison au site : rubriques Actualités (${siteEv.filter(e=>e.section!=='presse').length} relevées) et Presse (${siteEv.filter(e=>e.section==='presse').length} articles relevés). Pour chaque info validée, Claude propose aussi la ligne à ajouter au CV (vue Fiches site).</small>`);
 }
 function openOnline(){
   const l=items.filter(i=>i.comparison_state==='déjà en ligne');
-  dlg(`<h2 id="dlgTitle">Déjà en ligne</h2><p class="muted">Infos trouvées par la collecte mais déjà publiées dans les Actualités du site : elles ne vont pas dans le tri.</p>${l.map(i=>`<div class="entry"><p><b>${esc((i.artist_names||[]).join(', '))}</b> · ${esc(i.title)}</p>${safeUrl(i.site_match_url)?`<p><a href="${esc(i.site_match_url)}" target="_blank" rel="noopener">Actualité du site</a></p>`:''}</div>`).join('')}`);
+  dlg(`<h2 id="dlgTitle">Déjà en ligne</h2><p class="muted">Infos trouvées par la collecte mais déjà publiées sur le site (Actualités ou Presse) : elles ne vont pas dans le tri.</p>${l.map(i=>`<div class="entry"><p><b>${esc((i.artist_names||[]).join(', '))}</b> · ${esc(i.title)}</p>${safeUrl(i.site_match_url)?`<p><a href="${esc(i.site_match_url)}" target="_blank" rel="noopener">Voir sur le site</a></p>`:''}</div>`).join('')}`);
 }
 
 /* ===== Dictée ===== */
@@ -528,15 +528,19 @@ function viewArtistes(){
     const names=[a.name,...(a.aliases||[])];
     const its=items.filter(i=>(i.artist_ids||[]).includes(a.id)).sort((x,y)=>(x.d<y.d?1:x.d>y.d?-1:y.id-x.id));
     const late=its.filter(i=>i.status==='ok'&&i.kind!=='marche'&&i.comparison_state!=='déjà en ligne');
-    const ev=siteEv.filter(e=>(e.artists||[]).some(n=>names.includes(n))).sort((x,y)=>evNum(y.url)-evNum(x.url));
-    return {a,its,late,ev,quiet:!its.some(i=>i.d>=since60)};
+    const mine=siteEv.filter(e=>(e.artists||[]).some(n=>names.includes(n)));
+    const ev=mine.filter(e=>e.section!=='presse').sort((x,y)=>evNum(y.url)-evNum(x.url));
+    const pr=mine.filter(e=>e.section==='presse').sort((x,y)=>x.id-y.id);
+    return {a,its,late,ev,pr,quiet:!its.some(i=>i.d>=since60)};
   }).sort((x,y)=>y.late.length-x.late.length||x.a.name.localeCompare(y.a.name,'fr'));
-  return `<p class="muted">Historique sur les 180 derniers jours chargés, du plus récent au plus ancien.</p>`+rows.map(({a,its,late,ev,quiet})=>{const lim=artistLimit[a.id]||5;
+  return `<p class="muted">Historique sur les 180 derniers jours chargés, du plus récent au plus ancien.</p>`+rows.map(({a,its,late,ev,pr,quiet})=>{const lim=artistLimit[a.id]||5;
     return `<article class="card"><div class="meta">${safeUrl(a.page_fr)?`<a class="who" href="${esc(a.page_fr)}" target="_blank" rel="noopener">${esc(a.name)}</a>`:`<span class="who">${esc(a.name)}</span>`}<span>${a.grp==='galerie'?'Galerie':'Collaboration'}</span>
       ${late.length?`<span class="tag warn">Page en retard : ${late.length} fait${late.length>1?'s':''} validé${late.length>1?'s':''} à reporter</span>`:''}${quiet?'<span class="tag">Aucune info depuis 60 jours</span>':''}${a.liaison?`<span>Liaison : ${esc(a.liaison)}</span>`:''}</div>
       ${its.slice(0,lim).map(i=>`<div class="row" style="padding-block:6px"><button class="mainRow" data-goitem="${i.id}"><span class="rowtext"><span>${esc(frShort(i.d))} · ${esc(ST[i.status])} · ${i.kind==='marche'?'Interne · ':''}${esc(i.title)}</span></span></button>${sourceLink(i)}</div>`).join('')||'<p class="muted">Aucune info dans la période chargée.</p>'}
       ${its.length>lim?`<div><button class="link" data-more="${a.id}">Voir ${Math.min(10,its.length-lim)} de plus (${its.length} au total)</button></div>`:''}
-      <p class="seen">Dernière actualité sur le site : ${ev[0]&&safeUrl(ev[0].url)?`<a href="${esc(ev[0].url)}" target="_blank" rel="noopener">${esc(ev[0].title)}</a>${ev[0].date_text?' ('+esc(ev[0].date_text)+')':''}`:'aucune trouvée dans le relevé'}</p></article>`}).join('');
+      <p class="seen">Dernière actualité sur le site : ${ev[0]&&safeUrl(ev[0].url)?`<a href="${esc(ev[0].url)}" target="_blank" rel="noopener">${esc(ev[0].title)}</a>${ev[0].date_text?' ('+esc(ev[0].date_text)+')':''}`:'aucune trouvée dans le relevé'}</p>
+      <p class="seen">Dernier article dans la rubrique Presse : ${pr[0]&&safeUrl(pr[0].url)?`<a href="${esc(pr[0].url)}" target="_blank" rel="noopener">${esc(pr[0].title)}</a>${pr[0].date_text?' ('+esc(pr[0].date_text)+')':''}`:'aucun depuis 2026 dans le relevé'}</p>
+      <p class="seen">CV en ligne : ${safeUrl(a.cv_url)?`<a href="${esc(a.cv_url)}" target="_blank" rel="noopener">ouvrir le PDF</a>${a.cv_maj?' (daté '+esc(a.cv_maj)+')':''}`:'pas encore repéré par la veille'}</p></article>`}).join('');
 }
 
 /* ===== Agenda ===== */
@@ -600,15 +604,19 @@ async function refreshPool(){
 async function nlDo(fn){const r=await fn();if(r&&r.error)alertDlg('Non enregistré',r.error.message);await loadNl();render()}
 
 /* ===== Fiches site ===== */
-function viewFiches(){return `<p class="muted">Chaque info validée (hors marché) reçoit ici une fiche FR et EN rédigée par Claude, à relire avant de la coller dans Artlogic. Copier une fiche ne la publie pas : la mise en ligne se fait dans Artlogic par l’équipe.</p><div id="fichesList"><p class="muted">Chargement…</p></div>`}
+function viewFiches(){return `<p class="muted">Chaque info validée (hors marché) reçoit ici une fiche FR et EN rédigée par Claude, et la ligne à ajouter au CV de l’artiste, à relire avant de les reporter dans Artlogic. Copier une fiche ne la publie pas : la mise en ligne se fait dans Artlogic par l’équipe.</p><div id="fichesList"><p class="muted">Chargement…</p></div>`}
 async function refreshFiches(){
   const r=await sb.rpc('site_fiches');if(!$('#fichesList'))return;
   if(r.error){$('#fichesList').innerHTML='<p class="err">'+esc(r.error.message)+'</p>';return}
+  const cvs={};r.data.filter(f=>f.cv_ligne).forEach(f=>(f.artist_ids||[]).forEach(id=>{(cvs[id]=cvs[id]||[]).push(f)}));
+  const cvHtml=Object.keys(cvs).length?`<section class="card"><h3>CV à mettre à jour (${Object.keys(cvs).length} artiste${Object.keys(cvs).length>1?'s':''})</h3><p class="muted">Lignes proposées par Claude au format des CV de la galerie, à relire puis à reporter dans le CV de l’artiste avant de remplacer le PDF dans Artlogic. Comme dans les CV, le titre de l’exposition se met en italique. Les crochets signalent ce qui reste à compléter.</p>${Object.entries(cvs).map(([id,l])=>{const a=artists.find(x=>x.id==id)||{};const t=l.map(f=>(f.cv_section?f.cv_section+'\n':'')+f.cv_ligne).join('\n\n');
+    return `<div class="entry"><p><b>${esc(a.name||(l[0].artist_names||[]).join(', '))}</b> · ${safeUrl(a.cv_url)?`<a href="${esc(a.cv_url)}" target="_blank" rel="noopener">CV en ligne</a>${a.cv_maj?' daté '+esc(a.cv_maj):''}`:'CV en ligne pas encore repéré'}</p><div class="copybox" id="cva${id}">${esc(t)}</div><button class="button" data-copy="cva${id}">Copier les lignes de CV</button></div>`}).join('')}</section>`:'';
   $('#fichesList').innerHTML=r.data.map(f=>`<article class="card"><div class="meta"><span class="who">${esc((f.artist_names||[]).join(', '))}</span><span>${esc(f.title)}</span></div>
     <div class="two"><div><h3>Français</h3>${f.fiche_fr?`<div class="copybox" id="ffr${f.id}">${esc(f.fiche_fr)}</div><button class="button" data-copy="ffr${f.id}">Copier le français</button>`:'<p class="muted">Pas encore de texte français.</p>'}</div>
-    <div><h3>English</h3>${f.fiche_en?`<div class="copybox" id="fen${f.id}">${esc(f.fiche_en)}</div><button class="button" data-copy="fen${f.id}">Copy English</button>`:'<p class="muted">No English text yet.</p>'}</div></div></article>`).join('')||'<p class="muted">Aucune fiche prête pour l’instant.</p>';
+    <div><h3>English</h3>${f.fiche_en?`<div class="copybox" id="fen${f.id}">${esc(f.fiche_en)}</div><button class="button" data-copy="fen${f.id}">Copy English</button>`:'<p class="muted">No English text yet.</p>'}</div></div>${f.cv_ligne?`<h3>Ligne de CV${f.cv_section?' · '+esc(f.cv_section):''}</h3><div class="copybox" id="fcv${f.id}">${esc(f.cv_ligne)}</div><button class="button" data-copy="fcv${f.id}">Copier la ligne de CV</button>`:''}</article>`).join('')||'<p class="muted">Aucune fiche prête pour l’instant.</p>';
+  if(cvHtml)$('#fichesList').insertAdjacentHTML('afterbegin',cvHtml);
   const wait=items.filter(i=>['ok','published'].includes(i.status)&&i.kind!=='marche'&&!i.fiche_fr&&!i.fiche_en);
-  if(wait.length)$('#fichesList').insertAdjacentHTML('afterbegin',`<section class="card"><h3>En cours de rédaction (${wait.length})</h3><p class="muted">Validées, la fiche FR/EN sera écrite par Claude au prochain passage de la veille.</p><ul>${wait.map(i=>`<li><b>${esc((i.artist_names||[]).join(', '))}</b> · ${esc(i.title)}</li>`).join('')}</ul></section>`);
+  if(wait.length)$('#fichesList').insertAdjacentHTML('afterbegin',`<section class="card"><h3>En cours de rédaction (${wait.length})</h3><p class="muted">Validées, la fiche FR/EN et la ligne de CV seront écrites par Claude au prochain passage de la veille.</p><ul>${wait.map(i=>`<li><b>${esc((i.artist_names||[]).join(', '))}</b> · ${esc(i.title)}</li>`).join('')}</ul></section>`);
 }
 
 /* ===== Règles ===== */
@@ -679,7 +687,7 @@ function renderRefBody(){
   const el=$('#refBody');if(!el)return;const ed=canDecide();let h='';
   if(refs.tab==='artists'){const l=refs.artists.filter(hit);
     h=l.map(a=>`<article class="refrow${a.active?'':' off'}"><div><b>${esc(a.name)}</b><span class="meta"><span class="tag">${a.grp==='collaboration'?'Collaboration':'Galerie'}</span>${a.active?'':'<span class="tag warn">Archivé</span>'}${a.liaison?`<span>Liaison : ${esc(a.liaison)}</span>`:''}</span>
-      <span class="meta">${lk(a.page_fr,'Page galerie')}${lk(a.website,'Site')}${igLink(a.instagram)}${(a.aliases||[]).length?`<span>Aussi écrit : ${esc(a.aliases.join(', '))}</span>`:''}${(a.negative_terms||[]).length?`<span>À exclure : ${esc(a.negative_terms.join(', '))}</span>`:''}</span>
+      <span class="meta">${lk(a.page_fr,'Page galerie')}${lk(a.cv_url,'CV'+(a.cv_maj?' ('+a.cv_maj+')':''))}${lk(a.website,'Site')}${igLink(a.instagram)}${(a.aliases||[]).length?`<span>Aussi écrit : ${esc(a.aliases.join(', '))}</span>`:''}${(a.negative_terms||[]).length?`<span>À exclure : ${esc(a.negative_terms.join(', '))}</span>`:''}</span>
       ${a.note?`<span class="meta">${esc(a.note)}</span>`:''}</div>${ed?`<button class="link" data-refedit="${a.id}">Modifier</button>`:''}</article>`).join('');
     h=`<p class="state">${l.length} artiste${l.length>1?'s':''}</p>`+h;}
   if(refs.tab==='sources'){const l=refs.sources.filter(hit);const g={};l.forEach(s=>(g[s.kind]=g[s.kind]||[]).push(s));
@@ -700,6 +708,7 @@ function openRefEdit(id){
   if(t==='artists')f=`<label>Nom<input name="name" required value="${esc(o.name)}"></label>
     <div class="two"><label>Groupe<select name="grp">${opt(['galerie','collaboration'],o.grp||'galerie',x=>x==='galerie'?'Artiste de la galerie':'Collaboration')}</select></label><label>Artist liaison<input name="liaison" value="${esc(o.liaison)}" list="people"></label></div>
     <label>Page sur le site de la galerie<input name="page_fr" type="url" placeholder="https://cecilefakhoury.com/artists/…" value="${esc(o.page_fr)}"></label>
+    <label>CV en ligne (PDF sur le site de la galerie)${o.cv_maj?` <small class="muted">daté ${esc(o.cv_maj)}</small>`:''}<input name="cv_url" type="url" placeholder="https://cecilefakhoury.com/usr/library/documents/…" value="${esc(o.cv_url)}"></label>
     <label>Site de l’artiste<input name="website" type="url" placeholder="https://…" value="${esc(o.website)}"></label>
     <label>Instagram<input name="instagram" placeholder="@compte ou lien" value="${esc(o.instagram)}"></label>
     <label>Autres orthographes du nom<input name="aliases" placeholder="séparées par des virgules" value="${esc(arrTxt(o.aliases))}"></label>
