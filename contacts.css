@@ -1,0 +1,6 @@
+/* Contacts presse */
+.ct-bar{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.2fr) auto;gap:12px;align-items:end;margin:8px 0 16px}
+.ct-bar label{display:grid;gap:4px;min-width:0}
+.ct-bar input,.ct-bar select{width:100%;min-width:0}
+.ct-row .meta{flex-wrap:wrap}
+@media (max-width:760px){.ct-bar{grid-template-columns:1fr 1fr}.ct-bar .grow,.ct-bar .button{grid-column:1/-1}}
