@@ -29,7 +29,7 @@ const live=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t
 const KIND={expo_institution:'Exposition',expo_galerie:'Autre galerie',foire:'Foire',prix_residence:'Prix ou résidence',presse:'Presse',publication:'Publication',expo_passee:'Exposition passée',marche:'Marché',autre:'Autre'};
 const ST={todo:'À traiter',fix:'À corriger',ok:'Validée',no:'Écartée',published:'Publiée'};
 const TABS=[['todo','À traiter'],['fix','En attente'],['ok','Validées'],['no','Écartées']];
-const VIEWS=[['bulletin','Bulletin'],['notes','Notes'],['demandes','Demandes'],['artistes','Artistes'],['agenda','Agenda'],['newsletter','Newsletter'],['fiches','Fiches et CV'],['regles','Règles'],['referentiels','Artistes et sources'],['equipe','Équipe']];
+const VIEWS=[['bulletin','Bulletin'],['notes','Notes'],['demandes','Demandes'],['artistes','Artistes'],['agenda','Agenda'],['newsletter','Newsletter'],['fiches','Fiches et CV'],['contacts','Contacts presse'],['regles','Règles'],['referentiels','Artistes et sources'],['equipe','Équipe']];
 const visibleViews=()=>VIEWS.filter(([k])=>k!=='equipe'||role==='admin');
 const PEOPLE=['Cécile','Rosie','Francis','Delphine','Aïssata',"L'artiste",'Vernissage'];
 
@@ -128,7 +128,7 @@ function renderHeading(){
   if(view!=='bulletin'){
     const T=Object.fromEntries(VIEWS);$('#dateline').innerHTML=`<span>${esc(frLong(today))}</span>`;
     $('#heading').textContent=view==='notes'?'Noter une info':T[view];
-    const L={notes:"Dictez ou tapez une info entendue : elle est enregistrée tout de suite, puis attend la prochaine vérification.",demandes:'Les vérifications confiées à un membre de l’équipe, et leurs réponses.',artistes:'Pour chaque artiste : l’historique de la veille, ce qui manque au site et la dernière actualité publiée.',agenda:'Expositions validées ou à traiter, en cours et à venir.',newsletter:'Choisissez les faits validés d’une période et copiez la matière. Vous restez l’autrice de la newsletter.',fiches:'Textes préparés pour le site, réservés aux faits validés et publiables. Copier ne vaut pas publication.',regles:'Vos consignes de tri, écrites en clair. Elles guident la prochaine collecte.'};
+    const L={notes:"Dictez ou tapez une info entendue : elle est enregistrée tout de suite, puis attend la prochaine vérification.",demandes:'Les vérifications confiées à un membre de l’équipe, et leurs réponses.',artistes:'Pour chaque artiste : l’historique de la veille, ce qui manque au site et la dernière actualité publiée.',agenda:'Expositions validées ou à traiter, en cours et à venir.',newsletter:'Choisissez les faits validés d’une période et copiez la matière. Vous restez l’autrice de la newsletter.',fiches:'Textes préparés pour le site, réservés aux faits validés et publiables. Copier ne vaut pas publication.',contacts:'Journalistes, critiques et commissaires à solliciter pour faire connaître les artistes et la galerie.',regles:'Vos consignes de tri, écrites en clair. Elles guident la prochaine collecte.'};
     $('#lede').textContent=L[view]||'';$('#lede').hidden=false;$('#progress').innerHTML='';return;
   }
   $('#lede').hidden=true;
@@ -292,8 +292,8 @@ function renderFoot(){
 function renderViews(){
   const count=requests.filter(actionable).length;
   const current=view==='newsletter'?'fiches':view;
-  const link=(key,label)=>`<button ${key==='plus'?'data-act="menu"':'data-view="'+key+'"'} aria-current="${current===key||key==='plus'&&!['bulletin','demandes','artistes','fiches','notes'].includes(current)}">${label}${key==='demandes'&&count?` <b>${count}</b>`:''}</button>`;
-  $('#views').innerHTML=link('bulletin','Veille')+link('demandes','Demandes')+link('artistes','Artistes')+link('fiches','Édition')+link('plus','Plus');
+  const link=(key,label)=>`<button ${key==='plus'?'data-act="menu"':'data-view="'+key+'"'} aria-current="${current===key||key==='plus'&&!['bulletin','demandes','artistes','fiches','notes','contacts'].includes(current)}">${label}${key==='demandes'&&count?` <b>${count}</b>`:''}</button>`;
+  $('#views').innerHTML=link('bulletin','Veille')+link('demandes','Demandes')+link('artistes','Artistes')+link('fiches','Édition')+link('contacts','Contacts')+link('plus','Plus');
   $('#mobileNav').innerHTML=link('bulletin','Bulletin')+link('demandes','Demandes')+link('notes','+ Noter')+link('plus','Plus');
   $('#switcher').innerHTML=['fiches','newsletter'].includes(view)?link('fiches','Fiches et CV').replace('aria-current="true"','aria-current="'+(view==='fiches')+'"')+link('newsletter','Newsletter').replace('aria-current="false"','aria-current="'+(view==='newsletter')+'"'):['artistes','agenda'].includes(view)?link('artistes','Artistes')+link('agenda','Agenda'):'';
   $('#main').classList.toggle('inbox',view==='bulletin'&&!detail);
@@ -336,7 +336,7 @@ function render(){
     return;
   }
   if(view==='bulletin')renderBulletin();
-  else $('#content').innerHTML=`<div class="panel">${({notes:viewNotes,demandes:viewDemandes,artistes:viewArtistes,agenda:viewAgenda,newsletter:viewNewsletter,fiches:viewFiches,regles:viewRegles,referentiels:viewRefs,equipe:viewEquipe})[view]()}</div>`;
+  else $('#content').innerHTML=`<div class="panel">${({notes:viewNotes,demandes:viewDemandes,artistes:viewArtistes,agenda:viewAgenda,newsletter:viewNewsletter,fiches:viewFiches,regles:viewRegles,referentiels:viewRefs,equipe:viewEquipe,contacts:viewContacts})[view]()}</div>`;
   if(view==='notes')setupMic($('#nt'),$('#mic'),$('#micMsg'),'veille-note-brouillon');
   if(view==='newsletter')refreshPool();
   if(view==='fiches')refreshFiches().then(()=>{
@@ -346,6 +346,7 @@ function render(){
     editionTarget=null;
   });
   if(view==='referentiels')refreshRefs();
+  if(view==='contacts')refreshContacts();
   if(view==='equipe')refreshTeam();
 }
 function go(v){clearTimeout(qT);detail=null;mobileList=false;view=v;selecting=false;selected.clear();render();$('#heading').focus();window.scrollTo(0,0)}
@@ -776,6 +777,9 @@ document.addEventListener('pointerover',e=>{
 });
 document.addEventListener('focusin',e=>{const a=e.target.closest&&e.target.closest('a[data-src]');if(a&&a.matches(':focus-visible'))showPreview(a)});
 window.addEventListener('scroll',()=>{if(pvFor)hidePreview()},{passive:true});
+
+/* ===== Contacts presse ===== */
+const {viewContacts,refreshContacts}=createContacts({sb,esc,canDecide,live,dlg,closeDlg,frDate,safeUrl,get artists(){return artists}});
 
 /* ===== Artistes et sources (référentiels) ===== */
 let refs={tab:'artists',artists:[],sources:[],venues:[],journal:[],q:''};
