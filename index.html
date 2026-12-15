@@ -65,6 +65,7 @@
 
 <div id="undoBar" hidden><span id="undoText"></span><button data-act="undo">Annuler</button><button class="square" data-act="dismiss" aria-label="Fermer la confirmation"><span data-icon="x"></span></button></div>
 <div class="sr" role="status" aria-atomic="true" id="live"></div>
+<div id="pv" class="pv" role="dialog" aria-label="Aperçu de la source" hidden></div>
 <dialog id="dialog" aria-labelledby="dlgTitle"><button class="close square" data-act="close" aria-label="Fermer"><span data-icon="x"></span></button><div id="panel"></div></dialog>
 
 <script>
@@ -80,7 +81,7 @@ box:'<rect x="3" y="3" width="18" height="18" rx="1"/><path d="m7 12 3 3 7-7"/>'
 pen:'<path d="M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/>',x:'<path d="m5 5 14 14M5 19 19 5"/>',
 verify:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',question:'<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .5-1 1-1 1.7M12 17v-.3"/>',
 arrow:'<path d="M5 19 19 5M6 5h13v13"/>',more:'<circle cx="12" cy="12" r="9"/><path d="M12 16v-5M12 7.5V8"/>',
-next:'<path d="M3 12h18m-7-7 7 7-7 7"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'};
+next:'<path d="M3 12h18m-7-7 7 7-7 7"/>',eye:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',plus:'<path d="M12 5v14M5 12h14"/>',lock:'<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'};
 const icon=n=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+icons[n]+'</svg>';
 $$('[data-icon]').forEach(n=>{n.innerHTML=icon(n.dataset.icon);n.style.lineHeight='0'});
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -99,7 +100,8 @@ const live=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t
 const KIND={expo_institution:'Exposition',expo_galerie:'Autre galerie',foire:'Foire',prix_residence:'Prix ou résidence',presse:'Presse',publication:'Publication',expo_passee:'Exposition passée',marche:'Marché',autre:'Autre'};
 const ST={todo:'À traiter',fix:'À corriger',ok:'Validée',no:'Écartée',published:'Publiée'};
 const TABS=[['todo','À traiter'],['fix','À corriger'],['ok','Validées'],['no','Écartées']];
-const VIEWS=[['bulletin','Bulletin'],['notes','Notes'],['demandes','Demandes'],['artistes','Par artiste'],['agenda','Agenda'],['newsletter','Newsletter'],['fiches','Fiches site'],['regles','Règles']];
+const VIEWS=[['bulletin','Bulletin'],['notes','Notes'],['demandes','Demandes'],['artistes','Par artiste'],['agenda','Agenda'],['newsletter','Newsletter'],['fiches','Fiches site'],['regles','Règles'],['referentiels','Artistes et sources'],['equipe','Équipe']];
+const visibleViews=()=>VIEWS.filter(([k])=>k!=='equipe'||role==='admin');
 const PEOPLE=['Cécile','Rosie','Francis','Delphine','Aïssata',"L'artiste",'Vernissage'];
 
 /* ===== État ===== */
@@ -116,7 +118,7 @@ async function loadAll(){
   const q=await Promise.all([
     sb.rpc('my_role'),sb.rpc('team_members'),
     sb.from('artists').select('id,name,grp,page_fr,aliases,liaison,instagram,website').eq('active',true).order('name'),
-    sb.from('items').select('id,d,artist_ids,artist_names,kind,title,venue,city,country,start_date,end_date,dates_text,summary,action,source,url,links,score,confidence,on_site,site_match_url,comparison_state,compared_at,fiche_fr,fiche_en,status,comment,decided_by,decided_at,version,note_id,created_at').gte('d',since).order('d',{ascending:false}).limit(3000),
+    sb.from('items').select('id,d,artist_ids,artist_names,kind,title,venue,city,country,start_date,end_date,dates_text,summary,action,source,url,links,score,confidence,on_site,site_match_url,comparison_state,compared_at,fiche_fr,fiche_en,status,comment,decided_by,decided_at,version,note_id,created_at,image_url,apercu').gte('d',since).order('d',{ascending:false}).limit(3000),
     sb.from('digests').select('d,data,created_at').order('d',{ascending:false}).limit(1),
     sb.from('notes').select('*').order('created_at',{ascending:false}).limit(200),
     sb.from('rules').select('*').order('created_at'),
@@ -220,6 +222,9 @@ function compareHtml(i){
 function datesOf(i){if(i.start_date||i.end_date)return [frShort(i.start_date),frDate(i.end_date)].filter(Boolean).join(' – ');return i.dates_text||''}
 function whereOf(i){return [[i.venue,i.city,i.country].filter(Boolean).join(', '),datesOf(i)].filter(Boolean).join(' · ')}
 function sourceLink(i,cls='source'){const u=safeUrl(i.url);return u?`<a class="${cls}" href="${esc(u)}" target="_blank" rel="noopener" data-src="${i.id}">${esc(i.source||'Source')}${icon('arrow')}</a>`:`<span class="${cls} muted">${esc(i.source||'Source non cliquable')}</span>`}
+function initials(i){return esc(((i.artist_names||[])[0]||'?').split(/[\s-]+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase())}
+function thumbHtml(i,cls='thumb'){const u=safeUrl(i.image_url);return `<span class="${cls}${u?'':' noimg'}" aria-hidden="true">${u?`<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add('noimg');this.remove()">`:''}<em>${initials(i)}</em></span>`}
+function previewBtn(i){return i.apercu?`<button class="peek" data-read="${i.id}">${icon('eye')}Aperçu</button>`:''}
 function featureHtml(i){
   const n=i.note_id&&notes.find(x=>x.id===i.note_id);
   const rq=requests.filter(r=>r.item_id===i.id&&r.status!=='close');
@@ -237,6 +242,7 @@ function featureHtml(i){
       <button class="link" data-dec="todo" data-id="${i.id}"${busy?' disabled':''}>Remettre à traiter</button></div>`;
   return `<article class="feature" id="f-${i.id}" aria-labelledby="t-${i.id}">
     <div class="identity">
+      ${safeUrl(i.image_url)?thumbHtml(i,'fig'):''}
       <div class="byline"><span class="type">${esc(KIND[i.kind]||i.kind)}</span>${confHtml(i)}</div>
       <h2 id="t-${i.id}" tabindex="-1">${esc((i.artist_names||[]).join(', ')||'Artiste non identifié')}</h2>
       <p class="subject">${esc(i.title)}</p>
@@ -246,7 +252,7 @@ function featureHtml(i){
       ${i.kind==='marche'?`<p class="private">${icon('lock')}Information interne · jamais publiée ni envoyée</p>`:''}
       <p class="summary">${esc(i.summary)}</p>
       ${n?`<div class="quote">« ${esc(n.text)} »<span>Note de ${esc(who(n.author))}${n.heard_from?', entendu de '+esc(n.heard_from):''} · ${esc(frWhen(n.created_at))}</span></div>`:''}
-      <div class="fact">${sourceLink(i)}${compareHtml(i)}</div>
+      <div class="fact">${sourceLink(i)}${previewBtn(i)}${compareHtml(i)}</div>
       ${(i.links||[]).filter(l=>safeUrl(l.url)).length?`<p class="seen">Autres sources : ${(i.links||[]).filter(l=>safeUrl(l.url)).map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label||new URL(l.url).hostname)}</a>`).join(' · ')}</p>`:''}
       ${i.comment&&i.status!=='todo'?`<div class="note"><b>Motif :</b> ${esc(i.comment)}</div>`:''}
       ${rq.map(r=>`<div class="note"><b>Demande à ${esc(who(r.assigned_to))}</b> (${esc(frWhen(r.asked_at))}) : ${esc(r.question)}${r.reply?`<br><b>Réponse :</b> ${esc(r.reply)}${safeUrl(r.reply_url)?` · <a href="${esc(r.reply_url)}" target="_blank" rel="noopener">preuve</a>`:''}`:''}</div>`).join('')}
@@ -260,7 +266,7 @@ function rowHtml(i){
   const chk=selecting?`<label class="check"><span class="sr">Sélectionner ${esc(i.title)}</span><input type="checkbox" data-pick="${i.id}"${selected.has(i.id)?' checked':''}></label>`:'';
   const rq=requests.some(r=>r.item_id===i.id&&r.status!=='close');
   return `<div class="row${selecting?' selecting':''}${selected.has(i.id)?' checked':''}" data-row="${i.id}">
-    ${chk}<button class="mainRow" data-open="${i.id}" aria-label="Ouvrir : ${esc((i.artist_names||[]).join(', '))}, ${esc(i.title)}"><span class="rowtext"><b>${esc((i.artist_names||[]).join(', '))}</b><span>${i.kind==='marche'?'Interne · ':''}${esc(i.title)}</span></span></button>
+    ${chk}<button class="mainRow" data-open="${i.id}" aria-label="Ouvrir : ${esc((i.artist_names||[]).join(', '))}, ${esc(i.title)}">${thumbHtml(i)}<span class="rowtext"><b>${esc((i.artist_names||[]).join(', '))}</b><span>${i.kind==='marche'?'Interne · ':''}${esc(i.title)}</span></span></button>
     <span class="kind">${esc(KIND[i.kind]||i.kind)}${i.confidence==='à vérifier'?' · à vérifier':''}${rq?' · demande en cours':''}</span>
     ${sourceLink(i)}
     <button class="open square" data-open="${i.id}" aria-label="Ouvrir" tabindex="-1">${icon('next')}</button></div>`;
@@ -313,7 +319,7 @@ function renderFoot(){
 }
 function renderViews(){
   const oq=openReqs().filter(r=>r.assigned_to===me).length,nn=notes.filter(n=>n.status==='nouvelle').length;
-  $('#views').innerHTML=VIEWS.map(([k,l])=>`<button data-view="${k}" aria-current="${view===k}">${l}${k==='demandes'&&oq?` <b>${oq}</b>`:''}${k==='notes'&&nn?` <b>${nn}</b>`:''}</button>`).join('');
+  $('#views').innerHTML=visibleViews().map(([k,l])=>`<button data-view="${k}" aria-current="${view===k}">${l}${k==='demandes'&&oq?` <b>${oq}</b>`:''}${k==='notes'&&nn?` <b>${nn}</b>`:''}</button>`).join('');
 }
 function render(){
   if(!loaded)return;
@@ -323,10 +329,12 @@ function render(){
   $('#bulletinBar').hidden=view!=='bulletin';
   $('#content').setAttribute('aria-busy','false');
   if(view==='bulletin')renderBulletin();
-  else $('#content').innerHTML=`<div class="panel">${({notes:viewNotes,demandes:viewDemandes,artistes:viewArtistes,agenda:viewAgenda,newsletter:viewNewsletter,fiches:viewFiches,regles:viewRegles})[view]()}</div>`;
+  else $('#content').innerHTML=`<div class="panel">${({notes:viewNotes,demandes:viewDemandes,artistes:viewArtistes,agenda:viewAgenda,newsletter:viewNewsletter,fiches:viewFiches,regles:viewRegles,referentiels:viewRefs,equipe:viewEquipe})[view]()}</div>`;
   if(view==='notes')setupMic($('#nt'),$('#mic'),$('#micMsg'),'veille-note-brouillon');
   if(view==='newsletter')refreshPool();
   if(view==='fiches')refreshFiches();
+  if(view==='referentiels')refreshRefs();
+  if(view==='equipe')refreshTeam();
 }
 function go(v){view=v;selecting=false;selected.clear();render();$('#heading').focus();window.scrollTo(0,0)}
 
@@ -436,7 +444,7 @@ function openHelp(){
 }
 function openMenu(){
   dlg(`<h2 id="dlgTitle">${esc(who(me))}</h2><p class="muted">${esc(me)} · ${esc({admin:'administration',equipe:'équipe',lecture:'lecture seule'}[role]||'accès non reconnu')}</p>
-  <div class="menu">${VIEWS.map(([k,l])=>`<button data-view="${k}">${l}</button>`).join('')}<button data-act="logout">Se déconnecter</button></div>`);
+  <div class="menu">${visibleViews().map(([k,l])=>`<button data-view="${k}">${l}</button>`).join('')}<button data-act="logout">Se déconnecter</button></div>`);
 }
 function openCollect(){
   const d=digest&&digest.data||{};const s=d.stats||{};
@@ -606,6 +614,159 @@ function viewRegles(){
   ${rules.map(r=>`<article class="card" data-rule="${r.id}"><p>${esc(r.text)}</p><div class="btns"><label class="chk"><input type="checkbox" data-toggle${r.active?' checked':''}${canDecide()?'':' disabled'}> Active</label><span class="state">${esc(who(r.created_by))} · ${esc(frDate(r.created_at))}</span>${canDecide()?`<button class="link" data-delrule="${r.id}">Supprimer</button>`:''}</div></article>`).join('')}`;
 }
 
+/* ===== Aperçu et lecture ===== */
+function previewInner(i,full){
+  const a=i.apercu||{},u=safeUrl(i.image_url),src=safeUrl(i.url);
+  return `${u?`<img class="pvImg" src="${esc(u)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">`:''}
+    <p class="type">${esc(a.site||i.source||'')}${a.recupere_le?' · relevé le '+esc(frDate(a.recupere_le)):''}</p>
+    <${full?'h2 id="dlgTitle"':'p class="pvTitle"'}>${esc(a.titre||i.title)}</${full?'h2':'p'}>
+    ${(a.points||[]).length?`<ul class="pvPoints">${a.points.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:`<p>${esc(i.summary||'')}</p>`}
+    ${a.extrait?`<blockquote class="quote" lang="en">${esc(a.extrait)}<span>Extrait de la source</span></blockquote>`:''}`;
+}
+let pvT=null,pvFor=null;
+function showPreview(link){
+  const i=items.find(x=>x.id==link.dataset.src);if(!i||!i.apercu)return;
+  const pv=$('#pv');pv.innerHTML=previewInner(i,false)+`<div class="btns"><button class="button dark" data-read="${i.id}">Lire dans l’appli</button>${safeUrl(i.url)?`<a class="button" href="${esc(i.url)}" target="_blank" rel="noopener">Ouvrir la source${icon('arrow')}</a>`:''}</div>`;
+  pv.hidden=false;pvFor=link;
+  const r=link.getBoundingClientRect(),w=Math.min(380,innerWidth-24);pv.style.width=w+'px';
+  let left=Math.min(Math.max(12,r.left),innerWidth-w-12);pv.style.left=(left+scrollX)+'px';
+  const h=pv.offsetHeight;let top=r.bottom+8;if(top+h>innerHeight-8&&r.top-h-8>8)top=r.top-h-8;pv.style.top=(top+scrollY)+'px';
+}
+function hidePreview(){const pv=$('#pv');if(pv){pv.hidden=true;pvFor=null}}
+function openReader(id){
+  hidePreview();const i=items.find(x=>x.id==id);if(!i)return;
+  dlg(`<div class="reader">${previewInner(i,true)}
+    <p class="seen">${esc((i.artist_names||[]).join(', '))} · ${esc(KIND[i.kind]||i.kind)}${i.kind==='marche'?' · information interne':''}</p>
+    <div class="actions btns">${safeUrl(i.url)?`<a class="button dark" href="${esc(i.url)}" target="_blank" rel="noopener">Lire l’article complet${icon('arrow')}</a>`:''}<button class="button" data-act="close">Fermer</button></div>
+    <small>L’aperçu reprend les points utiles et un court extrait relevés par Claude. La plupart des sites interdisent l’affichage de leurs pages à l’intérieur d’une autre appli ; l’article complet s’ouvre donc sur son site.</small></div>`);
+}
+document.addEventListener('pointerover',e=>{
+  if(e.pointerType!=='mouse')return;
+  const a=e.target.closest('a[data-src]');
+  if(a){clearTimeout(pvT);if(pvFor!==a)pvT=setTimeout(()=>showPreview(a),350);return}
+  if(e.target.closest('#pv')){clearTimeout(pvT);return}
+  if(pvFor){clearTimeout(pvT);pvT=setTimeout(hidePreview,250)}
+});
+document.addEventListener('focusin',e=>{const a=e.target.closest&&e.target.closest('a[data-src]');if(a&&a.matches(':focus-visible'))showPreview(a)});
+window.addEventListener('scroll',()=>{if(pvFor)hidePreview()},{passive:true});
+
+/* ===== Artistes et sources (référentiels) ===== */
+let refs={tab:'artists',artists:[],sources:[],venues:[],journal:[],q:''};
+const SRC_KIND={media:'Média',site_artiste:'Site d’artiste',institution:'Institution',site_galerie:'Site de la galerie',recherche:'Recherche web',rss_alerte:'Alerte ou flux',instagram:'Instagram',liaison:'Artist liaison'};
+const SRC_ST=['lisible','à tester','en pause','illisible'],FREQ=['quotidienne','hebdomadaire','mensuelle'];
+const V_KIND=['musée','centre d\'art','fondation','biennale','foire','galerie','festival','agenda','autre'];
+const TIER={1:'Majeur',2:'Important',3:'Secondaire'};
+const artistName=id=>(refs.artists.find(a=>a.id==id)||artists.find(a=>a.id==id)||{}).name||'';
+async function refreshRefs(){
+  const q=await Promise.all([sb.from('artists').select('*').order('name'),sb.from('sources').select('*').order('kind').order('name'),sb.from('venues').select('*').order('tier').order('name'),sb.from('ref_journal').select('*').order('id',{ascending:false}).limit(60)]);
+  const bad=q.find(r=>r.error);if(bad){$('#refBody').innerHTML='<p class="err">Chargement impossible : '+esc(bad.error.message)+'</p>';return}
+  [refs.artists,refs.sources,refs.venues,refs.journal]=q.map(r=>r.data||[]);renderRefBody();
+}
+function viewRefs(){
+  const T=[['artists','Artistes'],['sources','Sources et médias'],['venues','Lieux suivis'],['journal','Historique']];
+  return `<p class="muted">Ce que la veille lit chaque jour. Une modification ici est prise en compte dès la collecte suivante, et chaque changement est gardé dans l’historique.</p>
+  <div class="seg" role="group" aria-label="Référentiel">${T.map(([k,l])=>`<button data-reftab="${k}" aria-pressed="${refs.tab===k}">${l}</button>`).join('')}</div>
+  <div class="refbar"><label class="grow"><span class="sr">Rechercher</span><input id="refQ" type="search" placeholder="Rechercher" value="${esc(refs.q)}"></label>${canDecide()&&refs.tab!=='journal'?`<button class="button dark" data-refedit="new">${icon('plus')}Ajouter</button>`:''}</div>
+  <div id="refBody" aria-live="polite"><p class="muted">Chargement…</p></div>`;
+}
+function hit(o){const q=refs.q.trim().toLowerCase();return !q||JSON.stringify(o).toLowerCase().includes(q)}
+function lk(u,label){const s=safeUrl(u);return s?`<a href="${esc(s)}" target="_blank" rel="noopener">${esc(label||new URL(s).hostname.replace(/^www\./,''))}</a>`:''}
+function igLink(v){if(!v)return '';const h=String(v).replace(/^https?:\/\/(www\.)?instagram\.com\//,'').replace(/[@\/]/g,'');return h?`<a href="https://www.instagram.com/${esc(encodeURIComponent(h))}/" target="_blank" rel="noopener">@${esc(h)}</a>`:''}
+function renderRefBody(){
+  const el=$('#refBody');if(!el)return;const ed=canDecide();let h='';
+  if(refs.tab==='artists'){const l=refs.artists.filter(hit);
+    h=l.map(a=>`<article class="refrow${a.active?'':' off'}"><div><b>${esc(a.name)}</b><span class="meta"><span class="tag">${a.grp==='collaboration'?'Collaboration':'Galerie'}</span>${a.active?'':'<span class="tag warn">Archivé</span>'}${a.liaison?`<span>Liaison : ${esc(a.liaison)}</span>`:''}</span>
+      <span class="meta">${lk(a.page_fr,'Page galerie')}${lk(a.website,'Site')}${igLink(a.instagram)}${(a.aliases||[]).length?`<span>Aussi écrit : ${esc(a.aliases.join(', '))}</span>`:''}${(a.negative_terms||[]).length?`<span>À exclure : ${esc(a.negative_terms.join(', '))}</span>`:''}</span>
+      ${a.note?`<span class="meta">${esc(a.note)}</span>`:''}</div>${ed?`<button class="link" data-refedit="${a.id}">Modifier</button>`:''}</article>`).join('');
+    h=`<p class="state">${l.length} artiste${l.length>1?'s':''}</p>`+h;}
+  if(refs.tab==='sources'){const l=refs.sources.filter(hit);const g={};l.forEach(s=>(g[s.kind]=g[s.kind]||[]).push(s));
+    h=Object.keys(g).map(k=>`<h3 class="subhead">${esc(SRC_KIND[k]||k)} · ${g[k].length}</h3>`+g[k].map(s=>`<article class="refrow"><div><b>${esc(s.name)}</b><span class="meta">${lk(s.url)}${s.artist_id?`<span>${esc(artistName(s.artist_id))}</span>`:''}<span class="tag${s.status==='lisible'?'':' warn'}">${esc(s.status)}</span><span>${esc(s.frequency)}</span>${s.last_ok_at?`<span>lue le ${esc(frWhen(s.last_ok_at))}</span>`:''}</span>${s.note?`<span class="meta">${esc(s.note)}</span>`:''}${s.last_error?`<span class="meta err">${esc(s.last_error)}</span>`:''}</div>${ed?`<button class="link" data-refedit="${s.id}">Modifier</button>`:''}</article>`).join('')).join('')||'<p class="muted">Aucune source.</p>';}
+  if(refs.tab==='venues'){const l=refs.venues.filter(hit);
+    h=`<p class="state">${l.length} lieu${l.length>1?'x':''} · le niveau aide à classer les infos (majeur = remonte en premier)</p>`+l.map(v=>`<article class="refrow"><div><b>${esc(v.name)}</b><span class="meta"><span class="tag${v.tier==1?' strong':''}">${esc(TIER[v.tier]||v.tier)}</span><span>${esc([v.city,v.country].filter(Boolean).join(', '))}</span><span>${esc(v.kind)}</span>${lk(v.url)}</span>${(v.artist_ids||[]).length?`<span class="meta">${esc(v.artist_ids.map(artistName).filter(Boolean).join(', '))}</span>`:''}</div>${ed?`<button class="link" data-refedit="${v.id}">Modifier</button>`:''}</article>`).join('');}
+  if(refs.tab==='journal'){const TB={artists:'Artiste',sources:'Source',venues:'Lieu'};
+    h=refs.journal.filter(hit).map(j=>{const o=j.apres||j.avant||{};const ch=j.avant&&j.apres?Object.keys(j.apres).filter(k=>JSON.stringify(j.apres[k])!==JSON.stringify(j.avant[k])):[];
+      return `<div class="entry"><span class="meta"><b class="who">${esc(who(j.author))}</b><span>${esc(frWhen(j.at))}</span><span class="tag">${esc(j.action)}</span></span><span>${esc(TB[j.tbl]||j.tbl)} : ${esc(o.name||'')}${ch.length?' · '+esc(ch.join(', ')):''}</span></div>`}).join('')||'<p class="muted">Aucun changement pour l’instant.</p>';}
+  el.innerHTML=h||'<p class="muted">Rien ne correspond à la recherche.</p>';
+}
+const arrTxt=a=>(a||[]).join(', '),txtArr=t=>String(t||'').split(',').map(x=>x.trim()).filter(Boolean);
+function openRefEdit(id){
+  const nw=id==='new',t=refs.tab;let o={};
+  if(!nw)o=(refs[t]||[]).find(x=>x.id==id)||{};
+  const opt=(list,cur,lab=x=>x)=>list.map(x=>`<option value="${esc(x)}"${String(cur)===String(x)?' selected':''}>${esc(lab(x))}</option>`).join('');
+  let f='';
+  if(t==='artists')f=`<label>Nom<input name="name" required value="${esc(o.name)}"></label>
+    <div class="two"><label>Groupe<select name="grp">${opt(['galerie','collaboration'],o.grp||'galerie',x=>x==='galerie'?'Artiste de la galerie':'Collaboration')}</select></label><label>Artist liaison<input name="liaison" value="${esc(o.liaison)}" list="people"></label></div>
+    <label>Page sur le site de la galerie<input name="page_fr" type="url" placeholder="https://cecilefakhoury.com/artists/…" value="${esc(o.page_fr)}"></label>
+    <label>Site de l’artiste<input name="website" type="url" placeholder="https://…" value="${esc(o.website)}"></label>
+    <label>Instagram<input name="instagram" placeholder="@compte ou lien" value="${esc(o.instagram)}"></label>
+    <label>Autres orthographes du nom<input name="aliases" placeholder="séparées par des virgules" value="${esc(arrTxt(o.aliases))}"></label>
+    <label>Mots à exclure (homonymes)<input name="negative_terms" placeholder="ex. footballeur, séparés par des virgules" value="${esc(arrTxt(o.negative_terms))}"></label>
+    <label>Remarque pour la veille<textarea name="note">${esc(o.note)}</textarea></label>
+    ${nw?'':`<label class="chk"><input type="checkbox" name="active"${o.active!==false?' checked':''}> Suivi actif (décocher pour archiver)</label>`}`;
+  if(t==='sources')f=`<label>Nom<input name="name" required value="${esc(o.name)}"></label>
+    <div class="two"><label>Type<select name="kind">${opt(Object.keys(SRC_KIND),o.kind||'media',k=>SRC_KIND[k])}</select></label><label>Fréquence<select name="frequency">${opt(FREQ,o.frequency||'quotidienne')}</select></label></div>
+    <label>Adresse<input name="url" type="url" placeholder="https://…" value="${esc(o.url)}"></label>
+    <div class="two"><label>Artiste concerné (facultatif)<select name="artist_id"><option value="">Tous</option>${refs.artists.map(a=>`<option value="${a.id}"${o.artist_id==a.id?' selected':''}>${esc(a.name)}</option>`).join('')}</select></label><label>Statut<select name="status">${opt(SRC_ST,o.status||'à tester')}</select></label></div>
+    <label>Remarque<textarea name="note">${esc(o.note)}</textarea></label>`;
+  if(t==='venues')f=`<label>Nom<input name="name" required value="${esc(o.name)}"></label>
+    <div class="two"><label>Ville<input name="city" value="${esc(o.city)}"></label><label>Pays<input name="country" value="${esc(o.country)}"></label></div>
+    <div class="two"><label>Type<select name="kind">${opt(V_KIND,o.kind||'musée')}</select></label><label>Niveau<select name="tier">${opt([1,2,3],o.tier||2,x=>TIER[x])}</select></label></div>
+    <label>Site du lieu<input name="url" type="url" placeholder="https://…" value="${esc(o.url)}"></label>
+    <fieldset class="pick"><legend>Artistes liés à ce lieu</legend>${refs.artists.filter(a=>a.active).map(a=>`<label class="chk"><input type="checkbox" name="artist_ids" value="${a.id}"${(o.artist_ids||[]).includes(a.id)?' checked':''}> ${esc(a.name)}</label>`).join('')}</fieldset>
+    <label>Remarque<textarea name="note">${esc(o.note)}</textarea></label>`;
+  const L={artists:'artiste',sources:'source',venues:'lieu'}[t];
+  dlg(`<form id="refForm" data-id="${nw?'':o.id}" novalidate><h2 id="dlgTitle">${nw?(t==='venues'?'Nouveau lieu':t==='artists'?'Nouvel artiste':'Nouvelle source'):'Modifier : '+esc(o.name)}</h2>${f}
+    <datalist id="people">${PEOPLE.slice(0,5).map(p=>`<option value="${esc(p)}">`).join('')}</datalist>
+    <p class="err" id="refErr" role="alert"></p>
+    <div class="actions btns"><button class="button dark" type="submit">Enregistrer</button><button class="button" type="button" data-act="close">Annuler</button>${!nw&&t!=='artists'?`<button class="dis" type="button" data-refdel="${o.id}">Supprimer ce${t==='venues'?' lieu':'tte source'}</button>`:''}</div></form>`);
+  $('#refForm [name=name]').focus();
+}
+async function saveRef(f){
+  const t=refs.tab,fd=new FormData(f),p={};
+  for(const [k,v] of fd.entries()){if(k==='artist_ids')(p.artist_ids=p.artist_ids||[]).push(+v);else p[k]=v}
+  if(f.dataset.id)p.id=+f.dataset.id;
+  if(!String(p.name||'').trim()){$('#refErr').textContent='Le nom est obligatoire.';f.name.focus();return}
+  const badUrl=[...f.querySelectorAll('input[type=url]')].find(x=>x.value.trim()&&!/^https:\/\/\S+\.\S+/.test(x.value.trim()));
+  if(badUrl){$('#refErr').textContent='Adresse invalide : elle doit commencer par https://';badUrl.focus();return}
+  if(t==='artists'){p.aliases=txtArr(p.aliases);p.negative_terms=txtArr(p.negative_terms);if(f.dataset.id)p.active=!!f.active.checked}
+  if(t==='venues'){p.artist_ids=p.artist_ids||[];p.tier=+p.tier}
+  if(t==='sources')p.artist_id=p.artist_id?+p.artist_id:null;
+  const fn={artists:'save_artist',sources:'save_source',venues:'save_venue'}[t];
+  const btn=f.querySelector('[type=submit]');btn.disabled=true;
+  const r=await sb.rpc(fn,{p});btn.disabled=false;
+  if(r.error){$('#refErr').textContent='Non enregistré : '+errMsg(r.error);return}
+  closeDlg();live('Enregistré');await refreshRefs();if(t==='artists')await loadAll();
+}
+
+/* ===== Équipe ===== */
+let members=[];
+async function refreshTeam(){const r=await sb.rpc('list_members');const el=$('#teamList');if(!el)return;
+  if(r.error){el.innerHTML='<p class="err">'+esc(errMsg(r.error))+'</p>';return}members=r.data||[];
+  const RL={admin:'Administrateur',equipe:'Équipe (peut décider)',lecture:'Lecture seule'};
+  el.innerHTML=members.map(m=>`<article class="refrow"><div><b>${esc(m.name||m.email.split('@')[0])}</b><span class="meta"><span>${esc(m.email)}</span><span class="tag${m.role==='admin'?' strong':''}">${esc(RL[m.role]||m.role)}</span><span>${m.derniere_connexion?'dernière connexion '+esc(frWhen(m.derniere_connexion)):'jamais connecté·e'}</span></span></div>
+    ${m.email!==me?`<span class="btns"><button class="link" data-medit="${esc(m.email)}">Modifier</button><button class="dis" data-mdel="${esc(m.email)}">Retirer l’accès</button></span>`:'<span class="state">Vous</span>'}</article>`).join('');
+}
+function viewEquipe(){
+  if(role!=='admin')return '<p class="muted">Réservé aux administrateurs.</p>';
+  return `<p class="muted">Créer un profil donne accès à l’appli : la personne ouvre le lien de l’appli, saisit son adresse e-mail et reçoit un lien de connexion. Aucun mot de passe.</p>
+  <form class="card" id="memberForm" novalidate><h3 id="mfTitle">Créer un profil</h3>
+    <div class="two"><label>Prénom<input name="name" required autocomplete="off" placeholder="Aïssata"></label><label>Adresse e-mail<input name="email" type="email" required autocomplete="off" placeholder="prenom@cecilefakhoury.com"></label></div>
+    <label>Rôle<select name="role"><option value="equipe">Équipe : consulte, décide, note</option><option value="admin">Administrateur : gère aussi l’équipe</option><option value="lecture">Lecture seule</option></select></label>
+    <p class="err" id="mErr" role="alert"></p><p class="state" id="mOk" role="status"></p>
+    <div class="btns"><button class="button dark" type="submit">Créer le profil</button><button class="button" type="button" data-act="copyInvite">Copier un message d’invitation</button></div></form>
+  <h3 class="subhead">Profils</h3><div id="teamList"><p class="muted">Chargement…</p></div>`;
+}
+async function saveMember(f){
+  const name=f.name.value.trim(),email=f.email.value.trim().toLowerCase(),r0=f.role.value;
+  $('#mErr').textContent='';$('#mOk').textContent='';
+  if(!name){$('#mErr').textContent='Indiquez le prénom.';f.name.focus();return}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){$('#mErr').textContent='Adresse e-mail invalide.';f.email.focus();return}
+  const r=await sb.rpc('add_member',{p_email:email,p_name:name,p_role:r0});
+  if(r.error){$('#mErr').textContent=errMsg(r.error);return}
+  $('#mOk').textContent=`Profil de ${name} enregistré. Envoyez-lui le lien de l’appli : elle se connecte avec ${email}.`;
+  f.reset();$('#mfTitle').textContent='Créer un profil';await refreshTeam();team=(await sb.rpc('team_members')).data||team;
+}
+
 /* ===== Copie ===== */
 async function copyText(text,btn){
   try{await navigator.clipboard.writeText(text);if(btn){const o=btn.textContent;btn.textContent='Copié';setTimeout(()=>btn.textContent=o,1800)}live('Copié')}
@@ -617,6 +778,12 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('button,a[data-src]');if(!b)return;
   const d=b.dataset,act=d.act;
   if(d.view){closeDlg();go(d.view);return}
+  if(d.read){e.preventDefault();openReader(d.read);return}
+  if(d.reftab){refs.tab=d.reftab;render();return}
+  if(d.refedit){openRefEdit(d.refedit==='new'?'new':+d.refedit);return}
+  if(d.refdel){if(!b.dataset.armed){b.dataset.armed=1;b.textContent='Confirmer la suppression';return}const r=await sb.rpc('delete_ref',{p_tbl:refs.tab,p_id:+d.refdel});if(r.error){$('#refErr').textContent=errMsg(r.error);return}closeDlg();live('Supprimé');refreshRefs();return}
+  if(d.medit){const m=members.find(x=>x.email===d.medit);const f=$('#memberForm');if(!m||!f)return;f.name.value=m.name||'';f.email.value=m.email;f.role.value=m.role;$('#mfTitle').textContent='Modifier le profil de '+(m.name||m.email);f.name.focus();f.scrollIntoView({block:'nearest'});return}
+  if(d.mdel){if(!b.dataset.armed){b.dataset.armed=1;b.textContent='Confirmer : retirer l’accès';return}const r=await sb.rpc('remove_member',{p_email:d.mdel});if(r.error)return alertDlg('Impossible',errMsg(r.error));live('Accès retiré');refreshTeam();return}
   if(d.tab){tab=d.tab;openId=null;selected.clear();if(view!=='bulletin')view='bulletin';render();return}
   if(d.open){openId=+d.open;render();const h=document.getElementById('t-'+openId);if(h){h.focus();h.scrollIntoView({block:'nearest'})}return}
   if(d.goitem){closeDlg();const i=items.find(x=>x.id==d.goitem);if(!i){alertDlg('Information hors période','Cette information est plus ancienne que la période chargée.');return}
@@ -637,6 +804,7 @@ document.addEventListener('click',async e=>{
   }
   switch(act){
     case 'close':closeDlg();break;
+    case 'copyInvite':{const n=($('#memberForm')||{}).name?.value?.trim();copyText(`Bonjour${n?' '+n:''},\n\nVoici l’appli de veille sur les artistes de la galerie : ${location.href.split('#')[0].split('?')[0]}\nPour vous connecter, saisissez votre adresse e-mail : vous recevrez un lien de connexion (pas de mot de passe).\n`,b);break}
     case 'note':closeDlg();go('notes');setTimeout(()=>$('#nt')&&$('#nt').focus(),50);break;
     case 'journal':openJournal();break;
     case 'help':openHelp();break;
@@ -671,6 +839,8 @@ document.addEventListener('submit',async e=>{
     const r=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.href.split('#')[0].split('?')[0],shouldCreateUser:true}});
     $('#loginMsg').textContent=r.error?'Erreur : '+r.error.message:'Lien envoyé à '+email+'. Ouvrez votre boîte mail. Rien reçu ? Vérifiez les indésirables, puis renvoyez le lien.';return}
   if(f.id==='noteForm'){e.preventDefault();saveNote();return}
+  if(f.id==='refForm'){e.preventDefault();saveRef(f);return}
+  if(f.id==='memberForm'){e.preventDefault();saveMember(f);return}
   if(f.id==='ruleForm'){e.preventDefault();const t=$('#rt').value.trim();if(!t)return;const r=await sb.from('rules').insert({text:t}).select().single();if(r.error)return alertDlg('Non enregistrée',r.error.message);rules.push(r.data);render();return}
   if(f.id==='nlNewForm'){e.preventDefault();const from=$('#nlFrom').value,to=$('#nlTo').value;if(!from||!to||to<from)return alertDlg('Période invalide','La fin doit être après le début.');
     return nlDo(()=>sb.from('newsletters').insert({issue_date:$('#nlDate').value,period_start:from,period_end:addDays(to,1)}))}
@@ -689,6 +859,7 @@ document.addEventListener('change',async e=>{
   if(cur&&t.id==='nlNote'){await sb.from('newsletters').update({editor_note:t.value||null}).eq('id',cur.id);cur.editor_note=t.value;return}
   if(cur&&t.id==='nlDraft'){await sb.from('newsletters').update({want_draft:t.checked}).eq('id',cur.id);cur.want_draft=t.checked;return}
 });
+document.addEventListener('input',e=>{if(e.target.id==='refQ'){refs.q=e.target.value;renderRefBody()}});
 let qT=null;
 $('#query').addEventListener('input',e=>{clearTimeout(qT);qT=setTimeout(()=>{filt.q=e.target.value;openId=null;selected.clear();renderBulletin()},200)});
 document.addEventListener('keydown',e=>{
@@ -714,11 +885,11 @@ window.addEventListener('beforeunload',e=>{if(pending.size){e.preventDefault();e
   $('#tools').classList.remove('hidden');$('#app').classList.remove('hidden');
   const ok=await loadAll();if(!ok)return;
   $('#pname').textContent=who(me);$('#pinit').textContent=(who(me)[0]||'?').toUpperCase();
-  const hv=new URLSearchParams(location.search).get('v');if(hv&&VIEWS.some(v=>v[0]===hv))view=hv;
+  const hv=new URLSearchParams(location.search).get('v');if(hv&&visibleViews().some(v=>v[0]===hv))view=hv;
   render();
   let t=null;const re=()=>{clearTimeout(t);t=setTimeout(async()=>{if(pending.size)return;await loadAll();render()},700)};
   sb.channel('veille').on('postgres_changes',{event:'*',schema:'public',table:'items'},re).on('postgres_changes',{event:'*',schema:'public',table:'notes'},re)
-    .on('postgres_changes',{event:'*',schema:'public',table:'newsletters'},re).on('postgres_changes',{event:'*',schema:'public',table:'requests'},re).subscribe();
+    .on('postgres_changes',{event:'*',schema:'public',table:'newsletters'},re).on('postgres_changes',{event:'*',schema:'public',table:'requests'},re).on('postgres_changes',{event:'*',schema:'public',table:'artists'},()=>{if(view==='referentiels')refreshRefs()}).on('postgres_changes',{event:'*',schema:'public',table:'sources'},()=>{if(view==='referentiels')refreshRefs()}).subscribe();
 })();
 }
 </script>
