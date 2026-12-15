@@ -360,7 +360,8 @@ async function decide(id,status,reason=null,assign=null){
   Object.assign(it,{status:r.data.status,version:r.data.version,decided_by:r.data.decided_by,decided_at:r.data.decided_at,comment:r.data.comment});
   if(status==='fix'&&assign)await reloadRequests();
   const verb={ok:'Validée',fix:'Mise à corriger',no:'Écartée',todo:'Remise à traiter'}[status];
-  showUndo(`${verb} : ${(it.artist_names||[]).join(', ')}`,{decision:r.data.decision_id});
+  const ficheNote=status==='ok'&&it.kind!=='marche'&&!it.fiche_fr&&!it.fiche_en?' · fiche FR/EN préparée par Claude au prochain passage (vue Fiches site)':'';
+  showUndo(`${verb} : ${(it.artist_names||[]).join(', ')}${ficheNote}`,{decision:r.data.decision_id});
   const next=tabList(tab).filter(matches)[0];openId=next?next.id:null;render();
   const h=next&&document.getElementById('t-'+next.id);if(h)h.focus();else $('#content').focus();
   live(`${verb}. ${next?'Suivante : '+(next.artist_names||[]).join(', '):''}`);
@@ -599,13 +600,15 @@ async function refreshPool(){
 async function nlDo(fn){const r=await fn();if(r&&r.error)alertDlg('Non enregistré',r.error.message);await loadNl();render()}
 
 /* ===== Fiches site ===== */
-function viewFiches(){return `<p class="muted">Seuls les faits validés, hors marché, avec un texte préparé apparaissent ici. Copier une fiche ne la publie pas : la mise en ligne se fait dans Artlogic par l’équipe.</p><div id="fichesList"><p class="muted">Chargement…</p></div>`}
+function viewFiches(){return `<p class="muted">Chaque info validée (hors marché) reçoit ici une fiche FR et EN rédigée par Claude, à relire avant de la coller dans Artlogic. Copier une fiche ne la publie pas : la mise en ligne se fait dans Artlogic par l’équipe.</p><div id="fichesList"><p class="muted">Chargement…</p></div>`}
 async function refreshFiches(){
   const r=await sb.rpc('site_fiches');if(!$('#fichesList'))return;
   if(r.error){$('#fichesList').innerHTML='<p class="err">'+esc(r.error.message)+'</p>';return}
   $('#fichesList').innerHTML=r.data.map(f=>`<article class="card"><div class="meta"><span class="who">${esc((f.artist_names||[]).join(', '))}</span><span>${esc(f.title)}</span></div>
     <div class="two"><div><h3>Français</h3>${f.fiche_fr?`<div class="copybox" id="ffr${f.id}">${esc(f.fiche_fr)}</div><button class="button" data-copy="ffr${f.id}">Copier le français</button>`:'<p class="muted">Pas encore de texte français.</p>'}</div>
-    <div><h3>English</h3>${f.fiche_en?`<div class="copybox" id="fen${f.id}">${esc(f.fiche_en)}</div><button class="button" data-copy="fen${f.id}">Copy English</button>`:'<p class="muted">No English text yet.</p>'}</div></div></article>`).join('')||'<p class="muted">Aucune fiche prête pour l’instant. Les fiches seront préparées par une tâche séparée, après validation.</p>';
+    <div><h3>English</h3>${f.fiche_en?`<div class="copybox" id="fen${f.id}">${esc(f.fiche_en)}</div><button class="button" data-copy="fen${f.id}">Copy English</button>`:'<p class="muted">No English text yet.</p>'}</div></div></article>`).join('')||'<p class="muted">Aucune fiche prête pour l’instant.</p>';
+  const wait=items.filter(i=>['ok','published'].includes(i.status)&&i.kind!=='marche'&&!i.fiche_fr&&!i.fiche_en);
+  if(wait.length)$('#fichesList').insertAdjacentHTML('afterbegin',`<section class="card"><h3>En cours de rédaction (${wait.length})</h3><p class="muted">Validées, la fiche FR/EN sera écrite par Claude au prochain passage de la veille.</p><ul>${wait.map(i=>`<li><b>${esc((i.artist_names||[]).join(', '))}</b> · ${esc(i.title)}</li>`).join('')}</ul></section>`);
 }
 
 /* ===== Règles ===== */
