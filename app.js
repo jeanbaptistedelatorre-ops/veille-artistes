@@ -24,7 +24,7 @@ const frDate=s=>fmt(s,{day:'numeric',month:'long',year:'numeric'});
 const frShort=s=>fmt(s,{day:'numeric',month:'short'});
 const frLong=s=>fmt(s,{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 const frWhen=s=>s?new Intl.DateTimeFormat('fr-FR',{timeZone:TZ,day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(s)):'';
-const who=e=>{if(!e)return '';const m=team.find(t=>t.email===String(e).toLowerCase());return m?m.name:String(e).split('@')[0]};
+const who=e=>{if(!e)return '';if(String(e).toLowerCase()==='claude')return 'Claude';const m=team.find(t=>t.email===String(e).toLowerCase());return m?m.name:String(e).split('@')[0]};
 const live=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t,30)};
 const KIND={expo_institution:'Exposition',expo_galerie:'Autre galerie',foire:'Foire',prix_residence:'Prix ou résidence',presse:'Presse',publication:'Publication',expo_passee:'Exposition passée',marche:'Marché',autre:'Autre'};
 const ST={todo:'À traiter',fix:'À corriger',ok:'Validée',no:'Écartée',published:'Publiée'};
@@ -209,7 +209,7 @@ function featureHtml(i){
       <div class="fact">${sourceLink(i)}${previewBtn(i)}${compareHtml(i)}</div>
       ${(i.links||[]).filter(l=>safeUrl(l.url)).length?`<p class="seen">Autres sources : ${(i.links||[]).filter(l=>safeUrl(l.url)).map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label||new URL(l.url).hostname)}</a>`).join(' · ')}</p>`:''}
       ${i.comment&&i.status!=='todo'?`<div class="note"><b>Motif :</b> ${esc(i.comment)}</div>`:''}
-      ${rq.map(r=>`<div class="note"><b>Demande à ${esc(who(r.assigned_to))}</b> (${esc(frWhen(r.asked_at))}) : ${esc(r.question)}${r.reply?`<br><b>Réponse :</b> ${esc(r.reply)}${safeUrl(r.reply_url)?` · <a href="${esc(r.reply_url)}" target="_blank" rel="noopener">preuve</a>`:''}`:''}</div>`).join('')}
+      ${rq.map(r=>`<div class="note"><b>Demande à ${esc(who(r.assigned_to))}</b> (${esc(frWhen(r.asked_at))}) : ${esc(r.question)}${r.reply?`<br><b>Réponse :</b> ${esc(r.reply)}${safeUrl(r.reply_url)?` · <a href="${esc(r.reply_url)}" target="_blank" rel="noopener">preuve</a>`:''}`:''}${claudeState(r)}</div>`).join('')}
       <p class="seen">Repéré le ${esc(frDate(i.d))}${isRel?' · à reprendre':''}${i.action?' · '+esc(i.action):''}</p>
       ${decide}
       <div class="fineTools">${loadErrors.includes('repères personnels')?'':`<button class="link" data-mark="${i.id}" aria-pressed="${marks.has(i.id)}">${marks.has(i.id)?'★ Retirer de mes repères':'☆ À reprendre pour moi'}</button>`}${canDecide()&&!readOnly&&!answer&&!proposed.length?`<button class="link" data-editfact="${i.id}">Modifier les faits</button>`:''}${canDecide()&&!readOnly&&i.status!=='no'?`<button class="link" data-linkfact="${i.id}">Regrouper des sources</button>`:''}${editorial(i)?`<button class="link" data-view="fiches" data-edition="${i.id}">Voir l’édition</button>`:''}</div>
@@ -401,11 +401,12 @@ function openCorrection(id){
   dlg(`<h2 id="dlgTitle">À corriger</h2><p class="muted">${esc((it.artist_names||[]).join(', '))} · ${esc(it.title)}</p>
    <form id="fixForm" novalidate><label>Que faut-il vérifier ou corriger ?<textarea id="fixText" required placeholder="Ex. : confirmer la date de clôture et joindre la page du musée"></textarea></label>
    <div class="btns"><button type="button" class="button mic" id="fixMic" aria-pressed="false">Dicter</button><span class="muted" id="fixMicMsg"></span></div>
-   <label>Confier la vérification à<select id="fixWho"><option value="">Moi-même (correction personnelle)</option>${others.map(t=>`<option value="${esc(t.email)}">${esc(t.name)}</option>`).join('')}</select></label>
-   ${others.length?'':'<small>Aucun autre membre n’a encore accès à l’appli : la correction reste personnelle.</small>'}
+   <label>Confier la vérification à<select id="fixWho"><option value="">Moi-même (correction personnelle)</option><option value="claude">Claude (cherche la preuve et propose la correction)</option>${others.map(t=>`<option value="${esc(t.email)}">${esc(t.name)}</option>`).join('')}</select></label>
+   <small id="fixWhoHelp" hidden>Claude cherche la source officielle, répond avec le lien de preuve et prépare la correction. Rien n’est modifié sans votre validation.</small>
    <p class="err" id="fixErr" role="alert"></p>
    <div class="actions"><button class="button dark" type="submit">Enregistrer</button><button class="button" type="button" data-act="close">Annuler</button></div></form>`);
   const prior=repliesFor(it)[0];if(prior){$('#fixWho').value=prior.assigned_to;$('#fixWho').required=true;$('#fixWho').options[0].textContent='Choisir un destinataire';$('#fixWho').options[0].disabled=true}
+  const helpWho=()=>{$('#fixWhoHelp').hidden=$('#fixWho').value!=='claude'};$('#fixWho').addEventListener('change',helpWho);helpWho();
   const saved=sessionStorage.getItem('fix-'+id);if(saved)$('#fixText').value=saved;
   $('#fixText').addEventListener('input',e=>sessionStorage.setItem('fix-'+id,e.target.value));
   setupMic($('#fixText'),$('#fixMic'),$('#fixMicMsg'),null);
@@ -665,12 +666,17 @@ async function saveNote(){
 }
 
 /* ===== Demandes ===== */
+const isClaude=r=>String(r.assigned_to||'').toLowerCase()==='claude';
+function claudeState(r){
+  if(!isClaude(r)||r.status!=='ouverte')return '';
+  return `<p class="state">${r.picked_at?'Claude y travaille depuis '+esc(frWhen(r.picked_at))+'.':'Claude la traitera à son prochain passage.'} Sa réponse arrivera dans « Réponses à relire », avec le lien de preuve et la correction proposée.</p>`;
+}
 function viewDemandes(){
   const returned=requests.filter(r=>r.status==='répondue'&&r.asked_by===me);
   const mine=requests.filter(r=>r.assigned_to===me&&r.status==='ouverte'),asked=requests.filter(r=>r.asked_by===me&&r.status==='ouverte'&&r.assigned_to!==me),others=requests.filter(r=>r.status!=='close'&&r.assigned_to!==me&&r.asked_by!==me);
   const t=id=>{const i=items.find(x=>x.id===id);return i?`<b>${esc((i.artist_names||[]).join(', '))}</b> · ${esc(i.title)}`:'Information #'+id};
   const card=(r,reply)=>`<article class="card"><div class="meta"><span class="tag${r.status==='répondue'?' strong':''}">${r.status==='ouverte'?'Ouverte':'Réponse à relire'}</span><span>De ${esc(who(r.asked_by))} à ${esc(who(r.assigned_to))} · ${esc(frWhen(r.asked_at))}</span></div>
-    <p>${t(r.item_id)}</p><div class="note"><b>Question :</b> ${esc(r.question)}</div>
+    <p>${t(r.item_id)}</p>${claudeState(r)}<div class="note"><b>Question :</b> ${esc(r.question)}</div>
     ${r.reply?`<div class="note"><b>Réponse :</b> ${esc(r.reply)}${safeUrl(r.reply_url)?` · <a href="${esc(r.reply_url)}" target="_blank" rel="noopener">preuve</a>`:''}</div>`:''}
     ${reply?`<form class="two" data-reply="${r.id}"><label>Votre réponse<textarea name="reply" required></textarea></label><label>Lien de preuve (https://…)<input name="url" type="url" placeholder="https://"></label><div class="btns"><button class="button dark" type="submit">Envoyer la réponse</button><span class="err" role="alert"></span></div></form>`:''}
     <div class="btns"><button class="link" data-goitem="${r.item_id}">Ouvrir l’information</button></div></article>`;
