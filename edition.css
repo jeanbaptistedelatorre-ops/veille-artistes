@@ -1,0 +1,11 @@
+.ed-intro,#fichesList,.ed-dest,.ed-dest form{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
+.ed-intro button,.ed-dest button{justify-self:start}
+.ed-summary{display:flex;flex-wrap:wrap;gap:8px 20px;color:var(--muted);padding-block:12px}
+.ed-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:16px 24px}
+.ed-dest{border-top:1px solid var(--line);padding-top:16px;align-content:start;gap:8px}
+.ed-dest h4{margin:0;font:550 1rem/1.4 var(--display)}
+.ed-dest summary{cursor:pointer;padding-block:12px;min-height:44px;text-decoration:underline;text-underline-offset:4px}
+.ed-dest input[type=url]{width:100%}
+.ed-dest .copybox{max-height:340px;line-height:1.5}
+.ed-proof{border-left:3px solid var(--ink);padding-left:10px}
+.ed-card a{color:var(--link,#006494);text-decoration:underline;text-underline-offset:3px}
