@@ -15,9 +15,12 @@
   <div class="wrap top">
     <div class="brand">Cécile Fakhoury<small>Veille artistes · outil interne</small></div>
     <nav id="nav" class="hidden">
-      <button data-v="bulletin" aria-current="true">Bulletin du matin</button>
-      <button data-v="artistes" aria-current="false">Par artiste</button>
-      <button data-v="semaine" aria-current="false">Validées cette semaine</button>
+      <button data-v="bulletin" aria-current="true">Bulletin</button>
+      <button data-v="noter" aria-current="false" class="cta">+ Noter une info</button>
+      <button data-v="agenda" aria-current="false">Agenda</button>
+      <button data-v="artistes" aria-current="false">Artistes</button>
+      <button data-v="newsletter" aria-current="false">Newsletter</button>
+      <button data-v="regles" aria-current="false">Règles</button>
       <button id="logout">Se déconnecter</button>
     </nav>
   </div>
@@ -36,12 +39,12 @@
   <section class="wrap hero">
     <div>
       <h1 id="title">Bulletin du matin</h1>
-      <p id="lede">Les nouvelles infos sur les artistes de la galerie qui ne sont pas encore sur le site. Validez, corrigez ou écartez chaque info.</p>
+      <p id="lede"></p>
     </div>
     <div class="kpis">
       <div><strong class="a" id="k1">–</strong><span>à traiter</span></div>
       <div><strong id="k2">–</strong><span>validées (7 j)</span></div>
-      <div><strong id="k3">–</strong><span>artistes suivis</span></div>
+      <div><strong id="k3">–</strong><span>notes à relire</span></div>
     </div>
   </section>
 
@@ -59,11 +62,11 @@
     </div>
   </div>
 
-  <main class="wrap">
+  <main class="wrap" id="main">
     <section>
       <div class="list" id="list"><div class="empty">Chargement…</div></div>
     </section>
-    <aside>
+    <aside id="aside">
       <div><h2>Ce matin</h2><p class="msg" id="headline"></p></div>
       <div><h2>Par artiste</h2><div class="rows" id="byArtist"></div></div>
     </aside>
@@ -79,34 +82,51 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const safeUrl=u=>/^https:\/\//.test(u||'')?u:'';
 const ST={todo:'À traiter',ok:'Validée',fix:'À corriger',no:'Écartée',published:'Publiée'};
 const KIND={expo_institution:'Expo institutionnelle',expo_galerie:'Expo dans une autre galerie',foire:'Foire',prix_residence:'Prix ou résidence',presse:'Presse',publication:'Publication',expo_passee:'Expo passée',marche:'Marché (interne)',autre:'Autre'};
+const NOTE_ST={'nouvelle':'En attente de relecture','relue':'Relue par Claude','à préciser':'À préciser','écartée':'Écartée par Claude'};
+const PEOPLE=['Cécile','Rosie','Francis','Delphine','Aïssata','L\'artiste','Vernissage','Instagram'];
+const LEDE={
+  bulletin:'Les nouvelles infos sur les artistes de la galerie qui ne sont pas encore sur le site. Validez, corrigez ou écartez chaque info.',
+  noter:'Une info entendue au détour d\'une conversation ? Dictez-la ou tapez-la : elle est enregistrée tout de suite, puis Claude la relit, la vérifie et la range dans le bulletin.',
+  agenda:'Les expositions validées ou à traiter, en cours et à venir : vernissages, expos en cours, fins d\'expo.',
+  artistes:'Pour chaque artiste : ce qui a été validé, ce qui est déjà sur le site, et si sa page est en retard.',
+  newsletter:'Choisissez les infos de la semaine, demandez le dossier à Claude, puis rédigez votre newsletter à partir de cette matière.',
+  regles:'Vos consignes, écrites en clair. Claude les applique chaque matin pour trier les infos.'
+};
 const C=window.VEILLE_CONFIG||{};
 const sb=window.supabase.createClient(C.supabaseUrl,C.supabaseAnonKey);
-let items=[],artists=[],me=null,view='bulletin',filt={s:'todo',a:'',t:''};
+let items=[],artists=[],notes=[],rules=[],siteEv=[],nls=[],nlItems=[],me=null,view='bulletin',filt={s:'todo',a:'',t:'',id:null};
 
 const localDay=(d=new Date())=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const frDate=s=>s?new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'long',year:'numeric'}).format(new Date(s+'T12:00:00')):'';
-
+const frDate=s=>s?new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'long',year:'numeric'}).format(new Date(String(s).slice(0,10)+'T12:00:00')):'';
+const frShort=s=>s?new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short'}).format(new Date(String(s).slice(0,10)+'T12:00:00')):'';
+const frWhen=s=>s?new Intl.DateTimeFormat('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(s)):'';
+const artistName=id=>(artists.find(a=>a.id===id)||{}).name||'';
 function datesOf(it){
   if(it.start_date||it.end_date) return [frDate(it.start_date),frDate(it.end_date)].filter(Boolean).join(' – ');
   return it.dates_text||'';
 }
+function nextFriday(){const d=new Date();d.setDate(d.getDate()+((5-d.getDay()+7)%7||7));return localDay(d)}
 
+/* ---------- Bulletin ---------- */
 function card(it){
   const st=it.status||'todo', src=safeUrl(it.url);
   const where=[it.venue,it.city,it.country].filter(Boolean).join(', ');
+  const n=it.note_id&&notes.find(x=>x.id===it.note_id);
   return `<article class="card${st==='todo'?'':' done'}" data-id="${esc(it.id)}">
     <div class="meta">
       <span class="artist">${esc((it.artist_names||[]).join(', '))}</span>
       <span class="tag">${esc(KIND[it.kind]||it.kind)}</span>
       ${it.on_site?'':'<span class="tag miss">Absent du site</span>'}
+      ${it.note_id?'<span class="tag nt">Note de l\'équipe</span>':''}
       ${it.confidence==='à vérifier'?'<span class="tag">À vérifier</span>':''}
       <span>Repéré le ${esc(frDate(it.d))}</span>
     </div>
     <h3>${esc(it.title)}</h3>
     <div class="where">${esc([where,datesOf(it)].filter(Boolean).join(' · '))}</div>
     <p class="sum">${esc(it.summary)}</p>
+    ${n?`<div class="quote">« ${esc(n.text)} »<span>${esc(n.author.split('@')[0])}${n.heard_from?', entendu de '+esc(n.heard_from):''} · ${esc(frWhen(n.created_at))}</span></div>`:''}
     <div class="act"><b>Usage proposé :</b> ${esc(it.action)}</div>
-    <div class="src">Source : ${src?`<a href="${esc(src)}">${esc(it.source)}</a>`:esc(it.source)}</div>
+    <div class="src">Source : ${src?`<a href="${esc(src)}" target="_blank" rel="noopener">${esc(it.source)}</a>`:esc(it.source)}${(it.links||[]).length?` · ${(it.links||[]).filter(l=>safeUrl(l.url)).map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label||'autre source')}</a>`).join(' · ')}`:''}</div>
     ${it.fiche_fr?`<details><summary>Fiche prête pour le site</summary><div class="fiche">${esc(it.fiche_fr)}${it.fiche_en?'\n\n— English —\n'+esc(it.fiche_en):''}</div><button class="ghost cp" type="button">Copier la fiche</button></details>`:''}
     <div class="btns">
       <button class="ok" data-v="ok" aria-pressed="${st==='ok'}">Valider</button>
@@ -120,56 +140,238 @@ function card(it){
     </div>
   </article>`;
 }
-
 function opts(sel,vals,label,fmt=v=>v){
   const cur=sel.value;
   sel.innerHTML='<option value="">'+label+'</option>'+vals.map(v=>`<option value="${esc(v)}">${esc(fmt(v))}</option>`).join('');
   sel.value=vals.includes(cur)?cur:'';
 }
+function viewBulletin(news){
+  let shown=news.filter(i=>(filt.s==='all'||i.status===filt.s)&&(!filt.a||(i.artist_names||[]).includes(filt.a))&&(!filt.t||i.kind===filt.t));
+  if(filt.id){shown=items.filter(i=>i.id==filt.id)}
+  shown.sort((a,b)=>(b.d>a.d?1:b.d<a.d?-1:(b.score||0)-(a.score||0)));
+  return (filt.id?`<div class="btns"><button class="ghost" id="clearId" type="button">← Tout le bulletin</button></div>`:'')+
+    (shown.length?shown.map(card).join(''):`<div class="empty">${news.length?'Rien dans cette vue.':'Aucune nouvelle info pour le moment.'}</div>`);
+}
 
+/* ---------- Noter une info ---------- */
+const DRAFT_KEY='veille-note-brouillon';
+function viewNoter(){
+  const opt=artists.map(a=>`<option value="${a.id}">${esc(a.name)}</option>`).join('');
+  const list=notes.slice(0,60).map(noteCard).join('')||'<div class="empty">Aucune note pour l\'instant.</div>';
+  return `<article class="card noteform">
+    <label for="nt"><h3>Qu'avez-vous appris ?</h3></label>
+    <p class="src">Ex. : « Cécile m'a dit qu'Aboudia expose au Musée des Civilisations noires de Dakar en mars, à confirmer. » Pas besoin d'être précis : Claude cherche les détails.</p>
+    <textarea id="nt" rows="5" placeholder="Dictez ou tapez l'info…"></textarea>
+    <div class="btns">
+      <button type="button" id="mic" class="mic" aria-pressed="false">🎙 Dicter</button>
+      <span class="src" id="micMsg"></span>
+    </div>
+    <div class="two">
+      <div><label class="src" for="nf">Qui vous l'a dit ? (facultatif)</label>
+        <input id="nf" list="people" placeholder="Cécile, une liaison, un vernissage…"><datalist id="people">${PEOPLE.map(p=>`<option value="${esc(p)}">`).join('')}</datalist></div>
+      <div><label class="src" for="na">Artiste (facultatif)</label>
+        <select id="na"><option value="">Claude le trouvera</option>${opt}</select></div>
+    </div>
+    <div class="btns"><button type="button" id="saveNote" class="primary">Enregistrer la note</button><span class="src" id="noteMsg"></span></div>
+  </article>
+  <h2 class="sec">Notes de l'équipe</h2>
+  ${list}`;
+}
+function noteCard(n){
+  const r=n.ai_reading||{};
+  const reading=n.ai_reading?`<div class="act"><b>Lecture de Claude :</b> ${esc([r.artist,r.title,[r.venue,r.city,r.country].filter(Boolean).join(', '),r.dates].filter(Boolean).join(' · '))}</div>`:'';
+  const mine=n.author===me&&n.status==='nouvelle';
+  return `<article class="card notecard" data-note="${n.id}">
+    <div class="meta"><span class="tag ns-${esc(n.status.replace(/\W/g,''))}">${esc(NOTE_ST[n.status]||n.status)}</span>
+      <span>${esc(n.author.split('@')[0])} · ${esc(frWhen(n.created_at))}</span>
+      ${n.heard_from?`<span>Entendu de ${esc(n.heard_from)}</span>`:''}
+      ${(n.artist_ids||[]).map(id=>`<span class="artist">${esc(artistName(id))}</span>`).join('')}</div>
+    <p class="sum">« ${esc(n.text)} »</p>
+    ${reading}
+    ${n.ai_comment?`<div class="src">${esc(n.ai_comment)}</div>`:''}
+    <div class="btns">
+      ${n.item_id?`<button class="ghost" data-open="${n.item_id}" type="button">Voir l'info dans le bulletin</button>`:''}
+      ${mine?`<button class="ghost" data-del="${n.id}" type="button">Supprimer</button><span class="state">Claude la relira à sa prochaine relecture.</span>`:''}
+    </div>
+  </article>`;
+}
+let rec=null,recBase='',recOn=false;
+function setupMic(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  const ta=$('#nt'),b=$('#mic'),m=$('#micMsg');
+  ta.value=localStorage.getItem(DRAFT_KEY)||'';
+  ta.addEventListener('input',()=>localStorage.setItem(DRAFT_KEY,ta.value));
+  if(!SR){b.classList.add('hidden');m.textContent='Pour dicter, utilisez le micro du clavier de votre téléphone.';return}
+  b.onclick=()=>{
+    if(recOn){rec.stop();return}
+    rec=new SR();rec.lang='fr-FR';rec.continuous=true;rec.interimResults=true;
+    recBase=ta.value?ta.value.replace(/\s*$/,' '):'';let fin='';
+    rec.onresult=e=>{let tmp='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0].transcript;if(e.results[i].isFinal)fin+=t;else tmp+=t}
+      ta.value=recBase+fin+tmp;localStorage.setItem(DRAFT_KEY,ta.value)};
+    rec.onstart=()=>{recOn=true;b.setAttribute('aria-pressed','true');b.textContent='■ Arrêter';m.textContent='Je vous écoute…'};
+    rec.onend=()=>{recOn=false;b.setAttribute('aria-pressed','false');b.textContent='🎙 Dicter';m.textContent='Relisez, puis enregistrez.'};
+    rec.onerror=e=>{m.textContent=e.error==='not-allowed'?'Le navigateur bloque le micro : autorisez-le, ou utilisez le micro du clavier.':'Dictée interrompue ('+e.error+').'};
+    rec.start();
+  };
+}
+async function saveNote(){
+  const text=$('#nt').value.trim();if(!text){$('#noteMsg').textContent='La note est vide.';return}
+  if(recOn)rec.stop();
+  const a=$('#na').value;
+  const row={text,heard_from:$('#nf').value.trim()||null,artist_ids:a?[+a]:[]};
+  $('#saveNote').disabled=true;$('#noteMsg').textContent='Enregistrement…';
+  const r=await sb.from('notes').insert(row).select().single();
+  $('#saveNote').disabled=false;
+  if(r.error){$('#noteMsg').textContent='Non enregistrée : '+r.error.message+' (le texte est gardé sur cet appareil).';return}
+  localStorage.removeItem(DRAFT_KEY);notes.unshift(r.data);render();
+  $('#noteMsg').textContent='Note enregistrée. Claude la relira et vous dira ce qu\'il en fait.';
+}
+
+/* ---------- Agenda ---------- */
+function viewAgenda(){
+  const today=localDay(),horizon=localDay(new Date(Date.now()+120*864e5)),soon=localDay(new Date(Date.now()+14*864e5));
+  const ev=items.filter(i=>!['no'].includes(i.status)&&i.kind!=='marche'&&(i.start_date||i.end_date))
+    .filter(i=>(i.end_date||i.start_date)>=today&&(i.start_date||today)<=horizon)
+    .sort((a,b)=>(a.start_date||a.end_date)>(b.start_date||b.end_date)?1:-1);
+  if(!ev.length)return '<div class="empty">Aucune exposition datée à venir pour l\'instant.</div>';
+  let out='',month='';
+  ev.forEach(i=>{
+    const s=i.start_date,e=i.end_date;
+    const m=new Intl.DateTimeFormat('fr-FR',{month:'long',year:'numeric'}).format(new Date(((s&&s>today)?s:today)+'T12:00:00'));
+    if(m!==month){month=m;out+=`<h2 class="sec">${esc(m[0].toUpperCase()+m.slice(1))}</h2>`}
+    let lab=s&&s>today?`Ouverture le ${frShort(s)}`:(e?`En cours, jusqu'au ${frShort(e)}`:'En cours');
+    const hot=e&&e<=soon&&!(s&&s>today);
+    out+=`<article class="card agenda${i.status==='todo'?' pending':''}"><div class="meta"><span class="artist">${esc((i.artist_names||[]).join(', '))}</span>
+      <span class="tag${hot?' miss':''}">${esc(hot?'Se termine bientôt':lab)}</span>${hot?`<span>${esc(lab)}</span>`:''}
+      <span>${esc(ST[i.status])}</span>${i.on_site?'<span class="tag">Sur le site</span>':''}</div>
+      <h3>${esc(i.title)}</h3><div class="where">${esc([[i.venue,i.city,i.country].filter(Boolean).join(', '),datesOf(i)].filter(Boolean).join(' · '))}</div>
+      <div class="btns"><button class="ghost" data-open="${i.id}" type="button">Ouvrir l'info</button></div></article>`;
+  });
+  return out;
+}
+
+/* ---------- Artistes ---------- */
+function viewArtistes(){
+  const since60=localDay(new Date(Date.now()-60*864e5));
+  const evNum=u=>+((u||'').match(/events\/(\d+)/)||[])[1]||0;
+  const rows=artists.map(a=>{
+    const names=[a.name,...(a.aliases||[])];
+    const its=items.filter(i=>(i.artist_ids||[]).includes(a.id));
+    const late=its.filter(i=>i.status==='ok'&&!i.on_site&&i.kind!=='marche');
+    const ev=siteEv.filter(e=>(e.artists||[]).some(n=>names.includes(n))).sort((x,y)=>evNum(y.url)-evNum(x.url));
+    const quiet=!its.some(i=>i.d>=since60);
+    return {a,its,late,ev,quiet};
+  }).sort((x,y)=>y.late.length-x.late.length||x.a.name.localeCompare(y.a.name,'fr'));
+  return rows.map(({a,its,late,ev,quiet})=>`<article class="card"><div class="meta">
+      ${safeUrl(a.page_fr)?`<a class="artist" href="${esc(a.page_fr)}" target="_blank" rel="noopener">${esc(a.name)}</a>`:`<span class="artist">${esc(a.name)}</span>`}
+      <span class="tag">${esc(a.grp)}</span>
+      ${late.length?`<span class="tag miss">Page en retard : ${late.length} info(s) validée(s) à reporter</span>`:'<span class="tag">À jour avec la veille</span>'}
+      ${quiet?'<span class="tag">Aucune info depuis 60 j</span>':''}
+      ${a.liaison?`<span>Liaison : ${esc(a.liaison)}</span>`:''}
+      ${safeUrl(a.instagram)?`<a class="src" href="${esc(a.instagram)}" target="_blank" rel="noopener">Instagram</a>`:''}
+      ${safeUrl(a.website)?`<a class="src" href="${esc(a.website)}" target="_blank" rel="noopener">Site</a>`:''}</div>
+    ${late.map(i=>`<div class="src">À reporter : ${esc(i.title)} <button class="link" data-open="${i.id}" type="button">ouvrir</button></div>`).join('')}
+    ${its.filter(i=>!late.includes(i)).slice(0,4).map(i=>`<div class="src">${esc(frDate(i.d))} · ${esc(ST[i.status])} · ${esc(i.title)}</div>`).join('')}
+    <div class="src">Dernière actualité sur le site : ${ev[0]?`<a href="${esc(safeUrl(ev[0].url))}" target="_blank" rel="noopener">${esc(ev[0].title)}</a>${ev[0].date_text?' ('+esc(ev[0].date_text)+')':''}`:'aucune trouvée'}</div>
+  </article>`).join('');
+}
+
+/* ---------- Newsletter ---------- */
+function curNl(){return nls.find(n=>n.status!=='envoyée')}
+function viewNewsletter(){
+  const cur=curNl();
+  const sent=nls.filter(n=>n.status==='envoyée');
+  const sentIds=new Set(nlItems.filter(x=>sent.some(n=>n.id===x.newsletter_id)).map(x=>x.item_id));
+  const archive=sent.length?`<h2 class="sec">Numéros envoyés</h2>`+sent.map(n=>`<article class="card"><div class="meta"><span class="artist">Newsletter du ${esc(frDate(n.issue_date))}</span><span>${nlItems.filter(x=>x.newsletter_id===n.id).length} info(s)</span></div>${n.dossier?`<details><summary>Revoir le dossier</summary><div class="fiche">${esc(n.dossier)}</div></details>`:''}</article>`).join(''):'';
+  if(!cur) return `<article class="card"><h3>Préparer le prochain numéro</h3>
+    <p class="sum">Choisissez la date d'envoi prévue. Les infos validées depuis le dernier numéro seront proposées.</p>
+    <div class="btns"><input type="date" id="nlDate" value="${nextFriday()}" aria-label="Date d'envoi"><button class="primary" id="nlNew" type="button">Commencer le numéro</button></div></article>`+archive;
+  const inCur=nlItems.filter(x=>x.newsletter_id===cur.id).sort((a,b)=>a.position-b.position);
+  const sel=new Set(inCur.map(x=>x.item_id));
+  const cand=items.filter(i=>['ok','published'].includes(i.status)&&i.kind!=='marche'&&!sentIds.has(i.id)&&!sel.has(i.id))
+    .sort((a,b)=>b.d>a.d?1:-1);
+  const it=id=>items.find(i=>i.id===id)||{title:'(info introuvable)'};
+  const pending=cur.requested_at&&(!cur.prepared_at||cur.prepared_at<cur.requested_at);
+  return `<article class="card"><div class="meta"><span class="artist">Newsletter du ${esc(frDate(cur.issue_date))}</span><span class="tag">${cur.status==='dossier'?'Dossier prêt':'Panier en cours'}</span></div>
+    <h3>Dans ce numéro (${inCur.length})</h3>
+    ${inCur.length?`<ol class="basket">${inCur.map((x,k)=>{const i=it(x.item_id);return `<li data-item="${x.item_id}">
+      <div><b>${cur.main_item_id===x.item_id?'★ À la une · ':''}${esc((i.artist_names||[]).join(', '))}</b> — ${esc(i.title)}<span class="src">${esc(datesOf(i))}</span></div>
+      <div class="mini"><button type="button" data-mv="-1" aria-label="Monter"${k?'':' disabled'}>↑</button><button type="button" data-mv="1" aria-label="Descendre"${k<inCur.length-1?'':' disabled'}>↓</button>
+      <button type="button" data-star aria-pressed="${cur.main_item_id===x.item_id}" aria-label="Mettre à la une">★</button><button type="button" data-rm aria-label="Retirer">✕</button></div></li>`}).join('')}</ol>`:'<p class="src">Ajoutez des infos depuis la liste ci-dessous.</p>'}
+    <label class="src" for="nlNote">Vos consignes pour ce numéro (sujet, ton, ce qu'il faut mettre en avant)</label>
+    <textarea id="nlNote">${esc(cur.editor_note)}</textarea>
+    <label class="chk"><input type="checkbox" id="nlDraft"${cur.want_draft?' checked':''}> Je veux aussi un squelette de brouillon (que je réécris)</label>
+    <div class="btns"><button class="primary" id="nlAsk" type="button"${inCur.length?'':' disabled'}>${cur.dossier?'Refaire le dossier':'Demander le dossier à Claude'}</button>
+      <button class="ghost" id="nlSent" type="button">Marquer comme envoyée</button>
+      <span class="state">${pending?'Demandé le '+esc(frWhen(cur.requested_at))+' : Claude le prépare à sa prochaine relecture.':(cur.prepared_at?'Dossier préparé le '+esc(frWhen(cur.prepared_at)):'Sans demande, Claude prépare le dossier le jeudi à 14 h.')}</span></div>
+  </article>
+  ${cur.dossier?`<article class="card"><h3>Dossier du numéro</h3><div class="fiche big" id="dos">${esc(cur.dossier)}</div><div class="btns"><button class="ghost" data-copy="dos" type="button">Copier le dossier</button></div></article>`:''}
+  ${cur.draft?`<article class="card"><h3>Squelette de brouillon</h3><div class="fiche big" id="drf">${esc(cur.draft)}</div><div class="btns"><button class="ghost" data-copy="drf" type="button">Copier le brouillon</button></div></article>`:''}
+  <h2 class="sec">Infos validées disponibles (${cand.length})</h2>
+  ${cand.map(i=>`<article class="card slim"><div class="meta"><span class="artist">${esc((i.artist_names||[]).join(', '))}</span><span class="tag">${esc(KIND[i.kind]||i.kind)}</span><span>Validée le ${esc(frDate(i.decided_at||i.d))}</span></div>
+    <div><b>${esc(i.title)}</b> <span class="src">${esc(datesOf(i))}</span></div><div class="btns"><button class="ghost" data-add="${i.id}" type="button">+ Ajouter au numéro</button></div></article>`).join('')||'<div class="empty">Aucune autre info validée.</div>'}
+  ${archive}`;
+}
+async function nlAction(fn){const r=await fn();if(r&&r.error){alertBox('Non enregistré : '+r.error.message)}await loadNl();render()}
+
+/* ---------- Règles ---------- */
+function viewRegles(){
+  return `<article class="card"><label for="rt"><h3>Nouvelle règle</h3></label>
+    <p class="src">Ex. : « Expo dans une autre galerie : ne remonter que les expositions personnelles. »</p>
+    <textarea id="rt"></textarea><div class="btns"><button class="primary" id="addRule" type="button">Ajouter la règle</button></div></article>
+    ${rules.map(r=>`<article class="card slim${r.active?'':' done'}" data-rule="${r.id}"><p class="sum">${esc(r.text)}</p>
+      <div class="btns"><label class="chk"><input type="checkbox" data-toggle${r.active?' checked':''}> Active</label>
+      <span class="state">${esc(r.created_by)} · ${esc(frDate(r.created_at))}</span><button class="ghost" data-delrule type="button">Supprimer</button></div></article>`).join('')}`;
+}
+
+/* ---------- Rendu ---------- */
 function render(){
   const news=items.filter(i=>!i.on_site);
   const weekAgo=localDay(new Date(Date.now()-7*864e5));
   $('#k1').textContent=news.filter(i=>i.status==='todo').length;
-  $('#k2').textContent=news.filter(i=>i.status==='ok'&&i.d>=weekAgo).length;
-  $('#k3').textContent=artists.length;
+  $('#k2').textContent=news.filter(i=>i.status==='ok'&&(i.decided_at||i.d)>=weekAgo).length;
+  $('#k3').textContent=notes.filter(n=>n.status==='nouvelle').length;
   opts($('#fa'),[...new Set(news.flatMap(i=>i.artist_names||[]))].sort((a,b)=>a.localeCompare(b,'fr')),'Tous les artistes');
   opts($('#ft'),[...new Set(news.map(i=>i.kind))],'Tous les types',k=>KIND[k]||k);
-  if(document.activeElement&&document.activeElement.tagName==='TEXTAREA')return;
-  const L=$('#list');
+  const ae=document.activeElement;
+  if(ae&&(ae.tagName==='TEXTAREA'||ae.tagName==='INPUT')&&$('#list').contains(ae))return;
+  $('#lede').textContent=LEDE[view];
   $('#filtersBar').classList.toggle('hidden',view!=='bulletin');
-  if(view==='bulletin'){
-    const shown=news.filter(i=>(filt.s==='all'||i.status===filt.s)&&(!filt.a||(i.artist_names||[]).includes(filt.a))&&(!filt.t||i.kind===filt.t))
-      .sort((a,b)=>(b.d>a.d?1:b.d<a.d?-1:(b.score||0)-(a.score||0)));
-    L.innerHTML=shown.length?shown.map(card).join(''):`<div class="empty">${news.length?'Rien dans cette vue.':'Aucune nouvelle info pour le moment.'}</div>`;
-  } else if(view==='artistes'){
-    L.innerHTML=artists.map(a=>{
-      const its=news.filter(i=>(i.artist_ids||[]).includes(a.id));
-      return `<article class="card"><div class="meta">${a.page_fr&&safeUrl(a.page_fr)?`<a class="artist" href="${esc(a.page_fr)}">${esc(a.name)}</a>`:`<span class="artist">${esc(a.name)}</span>`}<span class="tag">${esc(a.grp)}</span><span>${its.length} info(s)</span></div>
-      ${its.slice(0,5).map(i=>`<div class="src">${esc(frDate(i.d))} · ${esc(ST[i.status])} · ${esc(i.title)}</div>`).join('')||'<div class="src">Rien de nouveau depuis le début de la veille.</div>'}</article>`;
-    }).join('');
-  } else {
-    const ok=news.filter(i=>i.status==='ok'&&i.d>=weekAgo);
-    const txt=ok.map(i=>`${(i.artist_names||[]).join(', ')} — ${i.title}${i.venue?' ('+i.venue+(i.city?', '+i.city:'')+')':''}${datesOf(i)?', '+datesOf(i):''}. Source : ${i.url}`).join('\n');
-    L.innerHTML=`<article class="card"><h3>Infos validées des 7 derniers jours</h3><p class="sum">La matière de la semaine, à reprendre pour la newsletter ou le site.</p>
-      <div class="fiche">${esc(txt)||'Aucune info validée cette semaine.'}</div><div class="btns"><button class="ghost" id="cpWeek" type="button">Copier la liste</button></div></article>`;
-  }
+  $('#aside').classList.toggle('hidden',view!=='bulletin');
+  $('#main').classList.toggle('full',view!=='bulletin');
+  const T={bulletin:'Bulletin du '+new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long'}).format(new Date()),noter:'Noter une info',agenda:'Agenda',artistes:'Artistes',newsletter:'Newsletter',regles:'Règles de tri'};
+  $('#title').textContent=T[view];
+  const L=$('#list');
+  if(view==='bulletin')L.innerHTML=viewBulletin(news);
+  else if(view==='noter'){const keep=$('#nt')?$('#nt').value:null;L.innerHTML=viewNoter();setupMic();if(keep)$('#nt').value=keep}
+  else if(view==='agenda')L.innerHTML=viewAgenda();
+  else if(view==='artistes')L.innerHTML=viewArtistes();
+  else if(view==='newsletter')L.innerHTML=viewNewsletter();
+  else L.innerHTML=viewRegles();
   const by={};news.filter(i=>i.status==='todo').forEach(i=>(i.artist_names||[]).forEach(n=>by[n]=(by[n]||0)+1));
   const mx=Math.max(1,...Object.values(by));
   $('#byArtist').innerHTML=Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([a,n])=>`<div class="row"><div class="t"><span>${esc(a)}</span><span>${n}</span></div><i style="width:${Math.round(n/mx*100)}%"></i></div>`).join('')||'<span class="src">—</span>';
 }
+function go(v){view=v;document.querySelectorAll('#nav button[data-v]').forEach(x=>x.setAttribute('aria-current',x.dataset.v===v));render();window.scrollTo(0,0)}
 
+async function loadNl(){
+  const [n,ni]=await Promise.all([sb.from('newsletters').select('*').order('issue_date',{ascending:false}).limit(30),sb.from('newsletter_items').select('*')]);
+  nls=n.data||[];nlItems=ni.data||[];
+}
 async function load(){
-  const since=localDay(new Date(Date.now()-60*864e5));
-  const [a,i,d]=await Promise.all([
-    sb.from('artists').select('id,name,grp,page_fr').eq('active',true).order('name'),
-    sb.from('items').select('*').gte('d',since).limit(2000),
-    sb.from('digests').select('d,data').order('d',{ascending:false}).limit(1)
+  const since=localDay(new Date(Date.now()-120*864e5));
+  const [a,i,d,n,r,s]=await Promise.all([
+    sb.from('artists').select('id,name,grp,page_fr,aliases,liaison,instagram,website').eq('active',true).order('name'),
+    sb.from('items').select('*').gte('d',since).limit(3000),
+    sb.from('digests').select('d,data').order('d',{ascending:false}).limit(1),
+    sb.from('notes').select('*').order('created_at',{ascending:false}).limit(200),
+    sb.from('rules').select('*').order('created_at'),
+    sb.from('site_events').select('title,artists,url,date_text').limit(1000)
   ]);
   if(a.error||i.error){$('#list').innerHTML='<div class="empty">Accès refusé ou base indisponible. Votre adresse est-elle autorisée ?</div>';return}
-  artists=a.data;items=i.data;
+  artists=a.data;items=i.data;notes=n.data||[];rules=r.data||[];siteEv=s.data||[];
+  await loadNl();
   const dg=d.data&&d.data[0];
-  $('#title').textContent='Bulletin du '+new Intl.DateTimeFormat('fr-FR',{weekday:'long',day:'numeric',month:'long'}).format(new Date());
   $('#headline').textContent=dg?`${frDate(dg.d)} : ${dg.data.headline||''}`:'Pas encore de synthèse.';
   render();
 }
@@ -184,42 +386,78 @@ async function decide(id,status){
   await sb.from('decisions').insert({item_id:id,status:ns,comment:it.comment||null});
 }
 function alertBox(t){const p=document.createElement('div');p.className='empty';p.textContent=t;$('#list').prepend(p)}
+function copy(el,b){navigator.clipboard?.writeText(el.textContent).then(()=>b.textContent='Copié')}
 
-$('#list').addEventListener('click',e=>{
+$('#list').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
-  if(b.id==='cpWeek'){navigator.clipboard?.writeText($('.fiche').textContent).then(()=>b.textContent='Copiée');return}
-  const c=b.closest('.card');if(!c)return;
-  if(b.classList.contains('cp')){navigator.clipboard?.writeText(c.querySelector('.fiche').textContent).then(()=>b.textContent='Copiée');return}
+  if(b.id==='clearId'){filt.id=null;render();return}
+  if(b.dataset.open){filt.id=b.dataset.open;go('bulletin');return}
+  if(b.dataset.copy){copy($('#'+b.dataset.copy),b);return}
+  if(b.id==='saveNote'){saveNote();return}
+  if(b.dataset.del){if(!confirmDel(b))return;const r=await sb.from('notes').delete().eq('id',b.dataset.del);if(r.error)return alertBox(r.error.message);notes=notes.filter(n=>n.id!=b.dataset.del);render();return}
+  // Règles
+  if(b.id==='addRule'){const t=$('#rt').value.trim();if(!t)return;const r=await sb.from('rules').insert({text:t}).select().single();if(r.error)return alertBox(r.error.message);rules.push(r.data);$('#rt').value='';b.focus();render();return}
+  if(b.hasAttribute('data-delrule')){if(!confirmDel(b))return;const id=b.closest('[data-rule]').dataset.rule;const r=await sb.from('rules').delete().eq('id',id);if(r.error)return alertBox(r.error.message);rules=rules.filter(x=>x.id!=id);render();return}
+  // Newsletter
+  const cur=curNl();
+  if(b.id==='nlNew'){const d=$('#nlDate').value;if(!d)return;return nlAction(()=>sb.from('newsletters').insert({issue_date:d}))}
+  if(cur){
+    const inCur=nlItems.filter(x=>x.newsletter_id===cur.id).sort((a,b)=>a.position-b.position);
+    if(b.dataset.add)return nlAction(()=>sb.from('newsletter_items').insert({newsletter_id:cur.id,item_id:+b.dataset.add,position:inCur.length?inCur[inCur.length-1].position+1:0}));
+    const li=b.closest('[data-item]');
+    if(li){const iid=+li.dataset.item;
+      if(b.hasAttribute('data-rm'))return nlAction(()=>sb.from('newsletter_items').delete().eq('newsletter_id',cur.id).eq('item_id',iid));
+      if(b.hasAttribute('data-star'))return nlAction(()=>sb.from('newsletters').update({main_item_id:cur.main_item_id===iid?null:iid}).eq('id',cur.id));
+      if(b.dataset.mv){const k=inCur.findIndex(x=>x.item_id===iid),j=k+(+b.dataset.mv);if(j<0||j>=inCur.length)return;
+        [inCur[k],inCur[j]]=[inCur[j],inCur[k]];
+        return nlAction(()=>Promise.all(inCur.map((x,p)=>sb.from('newsletter_items').update({position:p}).eq('newsletter_id',cur.id).eq('item_id',x.item_id))).then(rs=>rs.find(r=>r.error)))}
+    }
+    if(b.id==='nlAsk')return nlAction(()=>sb.from('newsletters').update({requested_at:new Date().toISOString(),editor_note:$('#nlNote').value||null,want_draft:$('#nlDraft').checked}).eq('id',cur.id));
+    if(b.id==='nlSent'){if(!confirmDel(b,'Confirmer l\'envoi'))return;return nlAction(()=>sb.from('newsletters').update({status:'envoyée',sent_at:new Date().toISOString(),editor_note:$('#nlNote').value||null}).eq('id',cur.id))}
+  }
+  // Bulletin
+  const c=b.closest('.card');if(!c||!c.dataset.id)return;
+  if(b.classList.contains('cp')){copy(c.querySelector('.fiche'),b);return}
   if(b.dataset.v)decide(c.dataset.id,b.dataset.v);
 });
+function confirmDel(b,label='Confirmer'){if(b.dataset.armed){return true}b.dataset.armed='1';b.textContent=label;setTimeout(()=>{if(b.isConnected){delete b.dataset.armed;b.textContent=b.hasAttribute('data-delrule')||b.dataset.del?'Supprimer':'Marquer comme envoyée'}},4000);return false}
 $('#list').addEventListener('change',async e=>{
-  if(e.target.tagName!=='TEXTAREA')return;
-  const id=e.target.closest('.card').dataset.id;const it=items.find(x=>x.id==id);
-  it.comment=e.target.value;
+  const t=e.target;
+  if(t.matches('[data-toggle]')){const id=t.closest('[data-rule]').dataset.rule;const r=await sb.from('rules').update({active:t.checked}).eq('id',id);if(r.error)return alertBox(r.error.message);rules.find(x=>x.id==id).active=t.checked;render();return}
+  const cur=curNl();
+  if(cur&&t.id==='nlNote'){await sb.from('newsletters').update({editor_note:t.value||null}).eq('id',cur.id);cur.editor_note=t.value;return}
+  if(cur&&t.id==='nlDraft'){await sb.from('newsletters').update({want_draft:t.checked}).eq('id',cur.id);cur.want_draft=t.checked;return}
+  if(t.tagName!=='TEXTAREA'||!t.closest('.card')?.dataset.id)return;
+  const id=t.closest('.card').dataset.id;const it=items.find(x=>x.id==id);
+  it.comment=t.value;
   const r=await sb.from('items').update({comment:it.comment}).eq('id',id);
   if(r.error)alertBox('Commentaire non enregistré : '+r.error.message);
 });
-$('#fs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filt.s=b.dataset.s;document.querySelectorAll('#fs button').forEach(x=>x.setAttribute('aria-pressed',x===b));render()});
+$('#fs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;filt.s=b.dataset.s;filt.id=null;document.querySelectorAll('#fs button').forEach(x=>x.setAttribute('aria-pressed',x===b));render()});
 $('#fa').addEventListener('change',e=>{filt.a=e.target.value;render()});
 $('#ft').addEventListener('change',e=>{filt.t=e.target.value;render()});
 $('#nav').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='logout'){await sb.auth.signOut();location.reload();return}
-  view=b.dataset.v;document.querySelectorAll('#nav button[data-v]').forEach(x=>x.setAttribute('aria-current',x===b));render();
+  filt.id=null;go(b.dataset.v);
 });
 $('#send').addEventListener('click',async()=>{
   const email=$('#email').value.trim();if(!email)return;
-  const r=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.href.split('#')[0]}});
+  const r=await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.href.split('#')[0].split('?')[0]}});
   $('#loginMsg').textContent=r.error?'Erreur : '+r.error.message:'Lien envoyé. Ouvrez votre boîte mail.';
 });
 
 (async()=>{
   const {data}=await sb.auth.getSession();
   if(!data.session){$('#login').classList.remove('hidden');return}
-  me=data.session.user.email;
+  me=(data.session.user.email||'').toLowerCase();
   $('#nav').classList.remove('hidden');$('#app').classList.remove('hidden');
-  await load();
-  sb.channel('items').on('postgres_changes',{event:'*',schema:'public',table:'items'},()=>load()).subscribe();
+  const hv=new URLSearchParams(location.search).get('v');if(hv&&LEDE[hv])view=hv;
+  await load();go(view);
+  let t=null;const re=()=>{clearTimeout(t);t=setTimeout(load,600)};
+  sb.channel('veille').on('postgres_changes',{event:'*',schema:'public',table:'items'},re)
+    .on('postgres_changes',{event:'*',schema:'public',table:'notes'},re)
+    .on('postgres_changes',{event:'*',schema:'public',table:'newsletters'},re).subscribe();
 })();
 }
 </script>

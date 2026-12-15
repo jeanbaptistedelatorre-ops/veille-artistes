@@ -86,3 +86,36 @@ nav button[aria-current=true]{color:var(--ink);font-weight:500;border-bottom:2px
 .week{display:grid;gap:10px}
 .week li{border-bottom:1px solid var(--line);padding-bottom:10px;list-style:none}
 .week ul{margin:0;padding:0;display:grid;gap:10px}
+
+/* v2 : notes, agenda, newsletter, règles */
+nav button.cta{color:var(--acc);font-weight:600}
+main.full{grid-template-columns:minmax(0,1fr)}
+main.full section{max-width:860px}
+.primary{font:inherit;font-size:15px;min-height:44px;padding:0 18px;border:1px solid var(--acc)!important;background:var(--acc)!important;color:#fff!important;cursor:pointer}
+.primary:disabled{opacity:.5;cursor:default}
+.noteform textarea{min-height:140px;font-size:17px}
+.mic[aria-pressed=true]{background:#d9342b!important;border-color:#d9342b!important;color:#fff!important}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.two input,.two select{width:100%}
+@media(max-width:640px){.two{grid-template-columns:1fr}}
+.sec{font-size:17px;border-bottom:1px solid var(--ink);padding-bottom:8px;margin-top:14px;}
+.quote{border-left:3px solid var(--acc);padding:4px 0 4px 14px;font-style:italic}
+.quote span{display:block;font-style:normal;font-size:14px;color:var(--mute)}
+.tag.nt{border-color:var(--acc);color:var(--acc)}
+.tag.ns-nouvelle{background:var(--soft)}
+.tag.ns-relue{background:var(--acc);color:#fff;border-color:var(--acc)}
+.tag.ns-prciser{border-color:#c9822b;color:#c9822b}
+.card.slim{padding:14px 18px;gap:8px}
+.card.agenda.pending{border-style:dashed}
+.basket{margin:0;padding:0 0 0 22px;display:grid;gap:8px}
+.basket li{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:8px}
+.basket li .src{display:block}
+.mini{display:flex;gap:4px;flex-shrink:0}
+.mini button{font:inherit;min-width:36px;min-height:36px;border:1px solid var(--line);background:none;color:var(--ink);cursor:pointer}
+.mini button:disabled{opacity:.3;cursor:default}
+.mini button[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+.chk{display:flex;gap:8px;align-items:center;font-size:15px;cursor:pointer}
+.chk input{min-height:auto;width:18px;height:18px}
+.fiche.big{max-height:none}
+button.link{font:inherit;font-size:14px;background:none;border:0;color:var(--acc);cursor:pointer;padding:0;text-decoration:underline}
+.top.wrap,.hero.wrap{padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
